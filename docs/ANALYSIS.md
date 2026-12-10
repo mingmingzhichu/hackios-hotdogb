@@ -32,7 +32,27 @@ FFS 实际从 `0x88FE8` 开始（header 之后有一大段 0xFF 填充），共�
 | `0x0C8000` | FREEFORM | 11541 | **`uefiplat.cfg`**：内存图与寄存器图 |
 | `0x0CAD18` | FV_IMAGE | 2028637 | `GUIDED` section，压缩的 DXE 固件卷 |
 
-第三个是 DXE 驱动所在，被 GUID `1D301FE9-BE79-4353-91C2-D23BC959AE0C` 标记为 `PROCESSING_REQUIRED`（Attributes=1）。**这个 GUID 不是 EDK2 的 LZMA/Tiano**，是 Qualcomm 自己的压缩；解不开时走 `Device-Binaries/cepheus`（同 SM8150）的驱动集，这也是 raphael 那条路线的做法。
+第三个是 DXE 驱动所在，`EFI_SECTION_GUID_DEFINED` / `FV_IMAGE`，GUID 为 `1D301FE9-BE79-4353-91C2-D23BC959AE0C`、`Attributes=0x0001`（`PROCESSING_REQUIRED`）。
+
+**这个 GUID 不是 EDK2 的 LZMA**，而是 `EFI_GUIDED_SECTION_GZIP` —— payload 以 `1f 8b 08` 开头。按 LZMA 去解会一直报错，按 gzip 解则得到：
+
+```
+9,672,008 字节（0x939548）的 DXE 固件卷
+  DxeCore 1 个、DXE_DRIVER 77 个、APP 1 个、FREEFORM 46 个
+```
+
+`tools/extract-hotdogb-uefi.py` 就是按这个路径提取的，产出 79 个 `.efi` + `.inf` + `.depex` 和 44 个 RawFiles，`DXE.inc` 引用的 41 个 `Binaries/hotdogb/…` INF **零缺失**。所以这套 UEFI 用的是本机 XBL 的原件，不需要借 cepheus。
+
+顺带一个有用的发现：RawFiles 里有一整套厂商面板参数，其中
+
+```
+Panel-samsung_sofef03f_m_fhd_dsc_cmd.xml
+Panel_samsung_sofef03f_m_amoled_fhd_90fps_dsc_cmd.xml
+Panel_oppo19696_boe_nt36672c_1080_2400_vid.xml
+Panel_oppo19696_jdi_nt36672c_1080_2400_vid.xml
+```
+
+`sofef03f` 正是 7T 这块屏（与主线内核补丁里的面板驱动同名），`oppo19696` 是一加内部项目号，两条 1080×2400 的 NT36672C 备选也在，面板 XML 不用自己写。
 
 ## 2. `uefiplat.cfg` 关键内存段
 
@@ -99,5 +119,5 @@ Linux 侧 rmi4 走 I2C 传输；XNU 这边没有 RMI4 栈，需要按 `hk_touch`
 ## 5. 待确认
 
 1. `PAYLOAD_BASE=0xF0000000` 在 hotdogb 上是否真的空闲（低 1 GB 只到 `0xB9400000`，8 GB 机器的高位 DDR 起点要看 XBL 的 DDR 训练结果）。
-2. DXE 固件卷的压缩算法（GUID `1D301FE9-…`），解不出来就只能用 cepheus 的驱动集。
-3. 面板初始化：`0x0AE71000` 处的 command-mode autorefresh 是 raphael 的特例，hotdogb 是否同构未验证。
+2. 面板初始化：`0x0AE71000` 处的 command-mode autorefresh 是 raphael 的特例，hotdogb 是否同构未验证。
+3. `DiplayDxe` 用厂商自带的（`USE_CUSTOM_DISPLAY_DRIVER=1`）还是 Mu-Silicium 的 `SimpleFbDxe`，要真机看了才定。

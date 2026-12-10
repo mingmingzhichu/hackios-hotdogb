@@ -12,11 +12,14 @@
 |---|---|
 | 硬件参数核对（GIC / timer / CPU / 帧缓存 / UEFI 固件区） | 完成，见 [docs/ANALYSIS.md](docs/ANALYSIS.md) |
 | 从本机 `xbl.img` 解出 UEFI 平台配置 `uefiplat.cfg` | 完成，[tools/cfg-to-memmap.py](tools/cfg-to-memmap.py) 已能生成内存图 |
-| `hotdogbPkg`（UEFI 设备包） | 骨架已建，MemoryMapLib 由本机配置生成 |
-| UEFI 编译 | 未做（需要 Mu-Silicium + 本机 XBL 的 DXE 驱动） |
+| 从本机 `xbl.img` 提取 DXE 驱动 | 完成，79 个 `.efi/.inf/.depex` + 44 个 RawFiles，`DXE.inc` 的 41 个引用零缺失 |
+| `hotdogbPkg`（UEFI 设备包） | 完整，MemoryMapLib 由本机配置生成 |
+| UEFI 编译 | 进行中（Mu-Silicium 已就位、补丁已应用、子模块拉取中） |
 | XNU loader 平台描述 | 未做（`platform_hotdogb`，参数可从 raphael 直接沿用） |
 | 触摸驱动 | 未做（Synaptics S3706A over I2C，raphael 是 Goodix over SPI） |
 | 真机启动 | 未做 |
+
+关键一步是 DXE 固件卷的压缩方式：XBL 里那段 `EFI_SECTION_GUID_DEFINED` 的 GUID `1D301FE9-BE79-4353-91C2-D23BC959AE0C` 是 **gzip**，不是 EDK2 的 LZMA，所以按 LZMA 一直解不开。换成 gzip 之后 9.67 MB 的固件卷、79 个驱动全部出来，**不用借小米 cepheus 的驱动集**。
 
 ## 为什么选 raphael 当参照
 
