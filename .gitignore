@@ -1,0 +1,21 @@
+# 本机固件与构建产物，不进仓库
+out/
+firmware/
+*.img
+*.elf
+*.efi
+*.dtb
+*.bin
+*.apfs
+*.ramdisk
+
+# Mu-Silicium 树（由 uefi/apply.sh 现场 clone）
+Mu-Silicium/
+
+# HakiOS 本体（按 README 叠加，不复制进来）
+xnu/ xnu-src/ xnu-deps/ userland/ sysimage/ prebuilt/
+
+# 编辑器与临时
+.vscode/
+*.tmp
+.tmp-*

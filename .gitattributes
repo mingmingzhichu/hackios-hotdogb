@@ -1,0 +1,5 @@
+# EDK2 sources are read on Linux; keep every text file LF so the device package
+# does not turn into a whole-file diff when it is copied into Mu-Silicium.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
