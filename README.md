@@ -113,7 +113,20 @@ cd Mu-Silicium && python3 build_uefi.py -d hotdogb -r DEBUG
 
 **Project Aloha 的 hotdogb 为什么不用清**：他们的镜像根本不让 ABL 走这条路。`build_cfg/sm8150.json` 里是 `header_version: 0`、`pagesize: 4096`，`PythonLibs/PostBuild.py` 对 `header_version < 2` 把 dtb 直接追在 gzip 后的 kernel 尾巴上，header 里一个字都不写。他们的树是 `DeviceTreeBlob/Android/android-hotdogb.dtb`，**727,947 B**——完整合并过的树，不是 102 KB 的 base。v0 下 ABL 不做合成，`dtbo` 分区内容与启动无关，出厂 dtbo 留着也能起。
 
-所以不是「Aloha 有特权」，是 header 版本选得不同。这里也打了 v0 的对照镜像（`hotdogb-uefi-v0.img`，1,286,144 B，dtb 102,711 B 挂在 gzip 之后）：如果它在原厂 dtbo 下能起，就可以把 dtbo 恢复回去，以后不必为了启动先清分区。
+所以不是「Aloha 有特权」，是他们的部署路径不同。为此在这台机器上把能换的都换了一遍，**全程保留原厂 dtbo**，都是 `fastboot boot`：
+
+| 镜像 | 结果 |
+|---|---|
+| header v0 + 本机 102 KB 树（挂在 gzip 后） | `Failed to load/authenticate boot image: Load Error`，ABL 直接拒 |
+| header v1 + page 4096 + 102 KB 树（追加不声明） | `Booting OKAY`，然后停在 fastboot |
+| header v2 + page 4096 + 102 KB 树 | 同上 |
+| header v2 + dtbo 的 entry00（326 KB overlay）当 base | 同上 |
+| header v2 + Project Aloha 原版 `android-hotdogb.dtb`（727 KB，带 `__symbols__`） | 同上 |
+| header v2 + 102 KB 树，**dtbo 清空** | 启动 |
+
+也就是说，**这台 ABL 在 `fastboot boot` 下只要 `dtbo` 分区非空就不放行**，与树的内容、header 版本、页大小都无关——连 Aloha 自己那棵树塞进去也一样停住。所以「Aloha 不用清 dtbo」的原因不在镜像里，而在启动路径：Surface Duo 的 ABL 不走 OnePlus 这套校验，或者他们是 `fastboot flash boot` 写进分区后正常引导，而不是 `fastboot boot`。
+
+结论：在本机当前的启动方式下，**清空 `dtbo` 是必要条件，不是可选项**。
 
 - 分区内容不会被写（`fastboot boot` 只走 RAM），不用备份来备份去
 - 原厂 `dtbo.img` 留着，随时能刷回去；`fastboot flash dtbo dtbo.img` 就恢复
