@@ -84,6 +84,10 @@ jobs:
       - name: Build the loader (same boards)
         working-directory: hakios
         run: |
+          # the loader links with lld-link (LOADER_LINK), which ships with Homebrew's
+          # llvm, not with Xcode; the ios27 DeviceTree warning is fine for a RAM
+          # payload boot (the phone's dtb rides in the boot image instead)
+          export PATH="$(brew --prefix llvm)/bin:$PATH"
           arch/arm64/boot/build.sh
           ls -la arch/arm64/boot/loader.efi
 
