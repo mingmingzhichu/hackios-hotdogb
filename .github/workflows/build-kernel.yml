@@ -57,12 +57,14 @@ jobs:
         run: |
           # gawk, LLVM (host tools), Python 3.12 and xz, per scripts/setup-macos.sh;
           # stage1.sh builds mig/tcsh/unifdef from source, which needs autotools;
-          # llvm is needed by the loader: lld-link ships there, not with Xcode
-          brew install autoconf automake libtool gawk xz python@3.12 llvm
+          # lld is a separate brew formula on macOS: lld-link/ld64.lld live there,
+          # not in the llvm keg and not in Xcode
+          brew install autoconf automake libtool gawk xz python@3.12 llvm lld
           cd hakios && ./scripts/setup-macos.sh --install || true
           xcrun --sdk iphoneos --show-sdk-path
           xcrun --find clang
-          "$(brew --prefix llvm)/bin/lld-link" --version | head -1
+          command -v lld-link && lld-link --version | head -1
+          command -v ld64.lld
 
       - name: Build the kernel
         working-directory: hakios
@@ -82,10 +84,10 @@ jobs:
       - name: Build the loader (same boards)
         working-directory: hakios
         run: |
-          # the loader links with lld-link (LOADER_LINK), which ships with Homebrew's
-          # llvm, not with Xcode; the ios27 DeviceTree warning is fine for a RAM
+          # the loader links with lld-link (LOADER_LINK); brew's lld formula puts it
+          # in /opt/homebrew/bin. The ios27 DeviceTree warning is fine for a RAM
           # payload boot (the phone's dtb rides in the boot image instead)
-          export PATH="$(brew --prefix llvm)/bin:$PATH"
+          export PATH="$(brew --prefix llvm)/bin:$(brew --prefix)/bin:$PATH"
           arch/arm64/boot/build.sh
           ls -la arch/arm64/boot/loader.efi
 
