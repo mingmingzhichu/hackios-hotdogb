@@ -6,8 +6,11 @@
  * Library/PlatformMemoryMapLib. That table is the one that boots on SM8150
  * OnePlus phones, and two of its shapes are exactly what this port was missing:
  *
- *  - "DXE Heap" is 2 GB of conventional memory at 0xC0000000, well clear of the
- *    region PrePi carves the decompressed FV out of. The xbl-derived table we
+ *  - "DXE Heap" is 768 MB of conventional memory at 0xC0000000, well clear of the
+ *    region PrePi carves the decompressed FV out of, and it stops right at
+ *    0xF0000000 so that the payload reservation below it is never handed out as
+ *    ordinary free memory: the loader refuses to run when the two overlap.
+ *    The xbl-derived table we
  *    started with put it at 0x99E00000 / 28 MB, which is precisely the region
  *    SEC uses as its heap: the 11 MB FV left too little behind, DxeCore then
  *    reported "AllocatePoolPages: failed to allocate pages", drivers failed to
@@ -58,7 +61,7 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
 
   /* MLVM, 0xA0000000 and up, is left to RamPartitionDxe as upstream does. */
 
-  {"DXE Heap", 0x0C0000000, 0x80000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DXE Heap", 0x0C0000000, 0x30000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"RAM Partition", 0x140000000, 0x40000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
 
   {"AOP_SS_MSG_RAM", 0x0C300000, 0x00100000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},

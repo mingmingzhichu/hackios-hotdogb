@@ -91,7 +91,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tree", default="Mu-Silicium", help="Mu-Silicium checkout")
     ap.add_argument("--fd", help="SILICIUM_UEFI.fd (default: the newest one under Build)")
-    ap.add_argument("--shim", help="BootShim.bin (default: <tree>/BootShim/BootShim.bin)")
+    ap.add_argument("--shim", help="BootShim.bin (default: the port's firmware/hotdogb/uefi/BootShim.bin, "
+                                    "falling back to <tree>/BootShim/BootShim.bin)")
     ap.add_argument("--dtb", help="device tree (default: the package's Resources/DTBs/hotdogb.dtb)")
     ap.add_argument("--payload", help="XNUP payload from HakiOS mkpayload.py (optional)")
     ap.add_argument("--config", default="DEBUG", choices=["DEBUG", "RELEASE"])
@@ -100,7 +101,19 @@ def main():
 
     tree = os.path.abspath(args.tree)
     fd_path = args.fd or find_fd(tree, args.config)
-    shim_path = args.shim or os.path.join(tree, "BootShim/BootShim.bin")
+    # Mu's own BootShim.bin is built without -DPAYLOAD_BASE: it copies no payload to
+    # 0xF0000000, so StartPayloadLoader reads magic 0 and returns (the phone resets after
+    # 30s). The port's shim is built by devices/hotdogb/uefi/apply.sh into the HakiOS
+    # checkout's firmware/hotdogb/uefi/; prefer it (it lives beside the Mu tree or is
+    # given by --shim).
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    candidates = [os.path.join(here, "firmware", "hotdogb", "uefi", "BootShim.bin"),
+                  os.path.join(os.path.dirname(tree), "hackios-hotdogb", "firmware",
+                               "hotdogb", "uefi", "BootShim.bin"),
+                  os.path.join(os.path.dirname(tree), ".hk-xnu", "firmware", "hotdogb",
+                               "uefi", "BootShim.bin")]
+    shim_path = args.shim or next((c for c in candidates if os.path.exists(c)),
+                                  os.path.join(tree, "BootShim/BootShim.bin"))
     dtb_path = args.dtb or os.path.join(tree, "Resources/DTBs/hotdogb.dtb")
 
     for label, path in (("fd", fd_path), ("shim", shim_path), ("dtb", dtb_path)):
@@ -124,6 +137,11 @@ def main():
         sys.exit("pack-bootimg: the shim puts the UEFI at %#x, %#x bytes; this image carries %#x, %d. "
                  "Rebuild BootShim.S with -DFD_BASE=%#x -DFD_SIZE=%#x -DPAYLOAD_BASE=0xF0000000 "
                  "-DREQUIRES_KERNEL_HEADER=1" % (at, size, FD_BASE, len(fd), FD_BASE, len(fd)))
+    if args.payload and len(shim) < 160:
+        sys.exit("pack-bootimg: this shim is %d bytes and carries no payload copy code "
+                 "(Mu's BootShim.bin is built without -DPAYLOAD_BASE); the payload would never "
+                 "reach 0xF0000000. Use the shim from devices/hotdogb/uefi/apply.sh."
+                 % len(shim))
 
     kernel = gzip.compress(shim + fd + payload, 9)
     total = build(kernel, dtb, args.out)

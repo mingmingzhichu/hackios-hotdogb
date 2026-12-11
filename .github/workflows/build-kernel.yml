@@ -1,0 +1,155 @@
+name: build-kernel
+
+# Builds the HakiOS XNU kernel (xnu-12377) for hotdogb on Linux, LLVM-20 toolchain.
+# Per Documentation/building.md this is the fully verified Linux path (full build +
+# QEMU boot verified 2026-11-12/16); the team's phone kernels are linked by theos'
+# cctools ld64, so if the phone misbehaves with this kernel, link with theos locally.
+
+on:
+  workflow_dispatch:
+    inputs:
+      boot_image:
+        description: "Also pack a boot image (needs a UEFI fd from build-uefi artifacts or the repo's firmware dir)"
+        type: boolean
+        default: false
+  push:
+    paths:
+      - "devices/hotdogb/**"
+      - ".github/workflows/build-kernel.yml"
+
+permissions:
+  contents: read
+
+env:
+  KERNEL_REPO: oosexgang/hakios-xnu-kernel
+  KERNEL_REF: common
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Checkout this repo (device package)
+        uses: actions/checkout@v4
+        with:
+          path: port
+
+      - name: Checkout hakios-xnu-kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_REPO }}
+          ref: ${{ env.KERNEL_REF }}
+          path: hakios
+          fetch-depth: 1
+
+      - name: Install hotdogb device package
+        run: |
+          mkdir -p hakios/arch/arm64/boot/dts/hotdogb
+          cp port/devices/hotdogb/hakios/board.dts hakios/arch/arm64/boot/dts/hotdogb/
+          cp port/devices/hotdogb/hakios/soc.dtsi hakios/arch/arm64/boot/dts/hotdogb/
+          cp port/devices/hotdogb/hakios/README.md hakios/arch/arm64/boot/dts/hotdogb/ 2>/dev/null || true
+          cd hakios && python3 tools/boards.py check || true
+
+      - name: Install build packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential git curl python3 perl xz-utils \
+            flex bison m4 autoconf automake gawk
+          # clang >= 19 is required by xnu-12377 (__builtin_clzg); use apt.llvm.org
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-20 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm20.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-20 lld-20 llvm-20
+          /usr/lib/llvm-20/bin/clang --version | head -1
+          /usr/lib/llvm-20/bin/ld64.lld --version | head -1
+
+      - name: Fetch iPhoneOS16.5.sdk (theos/sdks, sparse)
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks sdks
+          cd sdks && git sparse-checkout set iPhoneOS16.5.sdk
+          du -sh iPhoneOS16.5.sdk
+
+      - name: Build the kernel
+        working-directory: hakios
+        run: |
+          XNU_CLANG_DIR=/usr/lib/llvm-20/bin \
+          DARWIN_SDK="$GITHUB_WORKSPACE/sdks/iPhoneOS16.5.sdk" \
+          TOOLCHAIN=llvm \
+          kernel/build.sh -j"$(nproc)"
+
+      - name: Locate the kernel
+        id: kern
+        run: |
+          K=$(find "$GITHUB_WORKSPACE" -name "mach.development.bcm2837" -type f | head -1)
+          [ -n "$K" ] || { echo "::error::kernel binary not found"; exit 1; }
+          ls -la "$K"
+          echo "path=$K" >> "$GITHUB_OUTPUT"
+          echo "dir=$(dirname "$K")" >> "$GITHUB_OUTPUT"
+
+      - name: Build the loader (same boards)
+        working-directory: hakios
+        run: |
+          export PATH=/usr/lib/llvm-20/bin:$PATH
+          arch/arm64/boot/build.sh
+          ls -la arch/arm64/boot/loader.efi
+
+      - name: Assemble the XNUP payload (kernel + loader)
+        working-directory: hakios
+        run: |
+          KER=$(find "$GITHUB_WORKSPACE" -name "mach.development.bcm2837" -type f | head -1)
+          python3 arch/arm64/boot/mkpayload.py -o hotdogb.payload \
+            "kernel=$KER" loader.efi=arch/arm64/boot/loader.efi
+          python3 - <<'PY'
+          import struct
+          d = open('hotdogb.payload','rb').read()
+          magic, size = struct.unpack_from('<II', d, 0)
+          assert magic == 0x50554E58, 'not XNUP'
+          off, names = 8, []
+          while off + 24 <= len(d):
+              name = d[off:off+16].rstrip(b'\0').decode()
+              sz = struct.unpack_from('<I', d, off+16)[0]
+              if not name: break
+              names.append(f'{name} {sz}')
+              off += 24 + sz + (-sz % 16)
+          print('payload OK:', ', '.join(names))
+          PY
+
+      - name: Upload kernel binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-kernel
+          path: |
+            ${{ steps.kern.outputs.path }}
+
+      - name: Upload XNUP payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-payload
+          path: hakios/hotdogb.payload
+
+      - name: Upload loader
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-loader
+          path: hakios/arch/arm64/boot/loader.efi
+
+      - name: Pack a boot image (optional, needs UEFI fd)
+        if: ${{ inputs.boot_image }}
+        run: |
+          # expects a SILICIUM_UEFI.fd built by build-uefi.yml and fetched here, or the
+          # committed one in port/firmware/hotdogb/uefi/
+          FD=$(find port -name "SILICIUM_UEFI.fd" | head -1)
+          [ -n "$FD" ] || { echo "::warning::no UEFI fd found, skip packing"; exit 0; }
+          SHIM=$(find port hakios -name "BootShim.bin" -path "*hotdogb*" | head -1)
+          DTB=$(find port hakios -name "hotdogb.dtb" | head -1)
+          python3 port/tools/pack-bootimg.py --fd "$FD" --shim "$SHIM" --dtb "$DTB" \
+            --payload hakios/hotdogb.payload -o hotdogb-uefi-kernel.img
+          ls -la hotdogb-uefi-kernel.img
+
+      - name: Upload boot image
+        if: ${{ inputs.boot_image }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-uefi-kernel-img
+          path: hotdogb-uefi-kernel.img
