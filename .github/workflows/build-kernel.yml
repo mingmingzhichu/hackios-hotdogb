@@ -1,9 +1,16 @@
 name: build-kernel
 
-# Builds the HakiOS XNU kernel (xnu-12377) for hotdogb on Linux, LLVM-20 toolchain.
-# Per Documentation/building.md this is the fully verified Linux path (full build +
-# QEMU boot verified 2026-11-12/16); the team's phone kernels are linked by theos'
-# cctools ld64, so if the phone misbehaves with this kernel, link with theos locally.
+# Builds the HakiOS XNU kernel (xnu-12377) for hotdogb, two toolchains:
+#
+#   kernel-macos (preferred): Xcode's clang + iPhoneOS SDK + Apple's cctools
+#     ld64 — the same link the team's phone kernels use. The macOS runner has
+#     Xcode with an iPhoneOS SDK preinstalled, so nothing extra is fetched.
+#   kernel-linux: LLVM-20 on Ubuntu — the documented Linux path (full build +
+#     QEMU boot verified 2026-11-12/16); on a phone its layout is untried, so
+#     keep the macos kernel as the one to boot.
+#
+# macOS runner minutes bill at 10x on private repos — disable the macos job or
+# run it by hand (workflow_dispatch) if the quota matters.
 
 on:
   workflow_dispatch:
@@ -25,7 +32,100 @@ env:
   KERNEL_REF: common
 
 jobs:
-  kernel:
+  kernel-macos:
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - name: Checkout this repo (device package)
+        uses: actions/checkout@v4
+        with:
+          path: port
+
+      - name: Checkout hakios-xnu-kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_REPO }}
+          ref: ${{ env.KERNEL_REF }}
+          path: hakios
+          fetch-depth: 1
+
+      - name: Install hotdogb device package
+        run: |
+          mkdir -p hakios/arch/arm64/boot/dts/hotdogb
+          cp port/devices/hotdogb/hakios/board.dts hakios/arch/arm64/boot/dts/hotdogb/
+          cp port/devices/hotdogb/hakios/soc.dtsi hakios/arch/arm64/boot/dts/hotdogb/
+          cp port/devices/hotdogb/hakios/README.md hakios/arch/arm64/boot/dts/hotdogb/ 2>/dev/null || true
+          cd hakios && python3 tools/boards.py check || true
+
+      - name: Install build tools
+        run: |
+          # gawk, LLVM (host tools), Python 3.12 and xz, per scripts/setup-macos.sh
+          cd hakios && ./scripts/setup-macos.sh --install || brew install gawk xz python@3.12
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --find clang
+
+      - name: Build the kernel
+        working-directory: hakios
+        run: |
+          # TOOLCHAIN=apple (Xcode's clang + ld64) is the default on macOS
+          JOBS=$(( $(sysctl -n hw.ncpu) * 2 )) kernel/build.sh
+
+      - name: Locate the kernel
+        id: kern
+        run: |
+          K=$(find "$GITHUB_WORKSPACE" -name "mach.development.bcm2837" -type f | head -1)
+          [ -n "$K" ] || { echo "::error::kernel binary not found"; exit 1; }
+          ls -la "$K"
+          echo "path=$K" >> "$GITHUB_OUTPUT"
+          echo "dir=$(dirname "$K")" >> "$GITHUB_OUTPUT"
+
+      - name: Build the loader (same boards)
+        working-directory: hakios
+        run: |
+          arch/arm64/boot/build.sh
+          ls -la arch/arm64/boot/loader.efi
+
+      - name: Assemble the XNUP payload (kernel + loader)
+        working-directory: hakios
+        run: |
+          KER=$(find "$GITHUB_WORKSPACE" -name "mach.development.bcm2837" -type f | head -1)
+          python3 arch/arm64/boot/mkpayload.py -o hotdogb.payload \
+            "kernel=$KER" loader.efi=arch/arm64/boot/loader.efi
+          python3 - <<'PY'
+          import struct
+          d = open('hotdogb.payload','rb').read()
+          magic, size = struct.unpack_from('<II', d, 0)
+          assert magic == 0x50554E58, 'not XNUP'
+          off, names = 8, []
+          while off + 24 <= len(d):
+              name = d[off:off+16].rstrip(b'\0').decode()
+              sz = struct.unpack_from('<I', d, off+16)[0]
+              if not name: break
+              names.append(f'{name} {sz}')
+              off += 24 + sz + (-sz % 16)
+          print('payload OK:', ', '.join(names))
+          PY
+
+      - name: Upload kernel binary (cctools-linked, phone-ready)
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-kernel-macos
+          path: |
+            ${{ steps.kern.outputs.path }}
+
+      - name: Upload XNUP payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-payload-macos
+          path: hakios/hotdogb.payload
+
+      - name: Upload loader
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-loader-macos
+          path: hakios/arch/arm64/boot/loader.efi
+
+  kernel-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
