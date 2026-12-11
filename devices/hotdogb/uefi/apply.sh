@@ -73,6 +73,25 @@ fi
 # RAW.inc lists the FREEFORM files the FDF ships. Which ones exist is decided by
 # the Binaries submodule, and upstream's firmware set is not the dump from this
 # phone, so regenerate instead of trusting a hand-written list.
+# The BootShim the port starts from. Mu-Silicium ships one built for its own memory map and without a
+# kernel header, and either is enough to keep this phone in fastboot: ABL reads the UEFI's load address
+# and size out of that header, and they have to be this phone's. Built here so the numbers come from the
+# device package instead of from a binary nobody can reproduce.
+say "boot shim"
+clang --target=aarch64-linux-gnu -c "$DEST/BootShim/BootShim.S" -o "$DEST/BootShim/BootShim.elf" \
+      -DFD_BASE=0x9FC00000 -DFD_SIZE=0x300000 -DPAYLOAD_BASE=0xF0000000 -DREQUIRES_KERNEL_HEADER=1
+llvm-objcopy -O binary "$DEST/BootShim/BootShim.elf" "$DEST/BootShim/BootShim.bin"
+python3 - "$DEST/BootShim/BootShim.bin" <<'PY'
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+if len(b) < 64 or b[56:60] != b"ARMd":
+    raise SystemExit("apply: BootShim.bin is not an arm64 image with a header (%d bytes)" % len(b))
+at, size = struct.unpack_from("<QQ", b, 8)
+if (at, size) != (0x9FC00000, 0x300000):
+    raise SystemExit("apply: BootShim.bin puts the UEFI at %#x, %#x bytes" % (at, size))
+print("apply: BootShim.bin %d bytes, UEFI at %#x, %#x bytes" % (len(b), at, size))
+PY
+
 say "regenerating RAW.inc from Binaries/hotdogb/RawFiles"
 python3 "$ROOT/tools/gen-raw-inc.py" "$DEST"
 

@@ -141,7 +141,9 @@ loader {
 };
 ```
 
-`tools/pack-bootimg.py` 是同一件事的独立实现（CI 用），产物与改过的 `mkboot.py` 一致：1,290,240 B，`header_size=1660`、`dtb_size=102711`、`dtb_addr=0x11F00000`。
+`tools/pack-bootimg.py` 是同一件事的独立实现（CI 用）：同样的布局，`page=4096`、`header_size=1660`、`dtb_size=102711`、`dtb_addr=0x11F00000`，不带 payload 时 1,241,088 B。
+
+它还会校验 `BootShim.bin` 头里声明的落址是否为 `0x9FC00000` / `0x300000`。Mu-Silicium 自带的那份是给它自己的内存图编的、而且没有 kernel header，直接用会把 FD 摆错地方——`apply.sh` 因此现场编译 shim，`pack-bootimg.py` 认不上就直接报错，不产出坏镜像。
 
 ## DXE 卡在哪
 

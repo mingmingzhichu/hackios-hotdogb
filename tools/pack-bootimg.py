@@ -35,6 +35,9 @@ DTB_OFF = 0x01F00000
 
 HEADER_V2_SIZE = 1660
 
+# FD_BASE of the port's memory map: what the shim must be built for, and what board.dts declares.
+FD_BASE = 0x9FC00000
+
 
 def pad(data):
     return data + b"\0" * (-len(data) % PAGE)
@@ -109,9 +112,18 @@ def main():
     dtb = open(dtb_path, "rb").read()
     payload = open(args.payload, "rb").read() if args.payload else b""
 
-    if shim[56:60] != b"ARMd":   # BootImageHeader signature the shim is built with
-        sys.exit("pack-bootimg: BootShim.bin has no ARMd header; rebuild it with "
-                 "-DREQUIRES_KERNEL_HEADER=1")
+    # The shim is an arm64 image whose header says where it puts the UEFI (text_offset, image_size).
+    # Mu-Silicium ships BootShim.bin built for its own memory map and without a kernel header at all, so
+    # a plain checkout has 112 bytes of code and no header. Starting from that puts the fd at the wrong
+    # address or nowhere: the phone takes the image and drops back to fastboot.
+    if len(shim) < 64 or shim[56:60] != b"ARMd":
+        sys.exit("pack-bootimg: BootShim.bin has no ARMd header (it is %d bytes); "
+                 "devices/hotdogb/uefi/apply.sh builds the one this port needs" % len(shim))
+    at, size = struct.unpack_from("<QQ", shim, 8)
+    if (at, size) != (FD_BASE, len(fd)):
+        sys.exit("pack-bootimg: the shim puts the UEFI at %#x, %#x bytes; this image carries %#x, %d. "
+                 "Rebuild BootShim.S with -DFD_BASE=%#x -DFD_SIZE=%#x -DPAYLOAD_BASE=0xF0000000 "
+                 "-DREQUIRES_KERNEL_HEADER=1" % (at, size, FD_BASE, len(fd), FD_BASE, len(fd)))
 
     kernel = gzip.compress(shim + fd + payload, 9)
     total = build(kernel, dtb, args.out)
