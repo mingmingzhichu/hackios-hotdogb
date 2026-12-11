@@ -53,6 +53,9 @@ jobs:
           cp port/devices/hotdogb/hakios/README.md hakios/arch/arm64/boot/dts/hotdogb/ 2>/dev/null || true
           cd hakios && python3 tools/boards.py check || true
 
+      - name: Patch the checkpoint return (BootArgs is not set yet at cp30)
+        run: python3 port/devices/hotdogb/hakios/fix-loader-return.py hakios/arch/arm64/kernel/loader_return.c
+
       - name: Install build tools
         run: |
           # gawk, LLVM (host tools), Python 3.12 and xz, per scripts/setup-macos.sh;
