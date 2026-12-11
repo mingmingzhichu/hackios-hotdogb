@@ -73,6 +73,31 @@ jobs:
         # DebugImageInfo.c) written against the pinned Mu-Silicium commit; see the
         # header of apply.sh before moving the pin.
 
+      - name: Vendor firmware (hotdogb is not in Device-Binaries)
+        env:
+          BINARIES_URL: ${{ vars.HOTDOGB_BINARIES_URL }}
+        run: |
+          d=Mu-Silicium/Binaries/hotdogb
+          # Project-Silicium/Device-Binaries carries 80-odd devices and hotdogb is not
+          # one of them, so the submodule cannot supply the vendor DXE drivers this
+          # board needs (UFSDxe, PILDxe, HALIOMMUDxe, ...). They are the phone's own
+          # firmware: keep them out of the repository and hand the job a tarball of
+          # Binaries/hotdogb instead.
+          if [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ]; then
+            echo "vendor firmware already in place: $(du -sh "$d" | cut -f1)"
+            ls "$d"
+            exit 0
+          fi
+          if [ -z "$BINARIES_URL" ]; then
+            echo "::error::no hotdogb firmware: Device-Binaries has no hotdogb directory. Put a tarball of Binaries/hotdogb (12 MB: QcomPkg, MdeModulePkg, RawFiles, manifest.json) somewhere reachable and set the repository variable HOTDOGB_BINARIES_URL to it; the tarball must unpack Binaries/hotdogb/... at its top level."
+            exit 1
+          fi
+          mkdir -p Mu-Silicium/Binaries
+          curl -fsSL "$BINARIES_URL" | tar -xz -C Mu-Silicium/Binaries
+          test -n "$(ls -A "$d")" || { echo "::error::$BINARIES_URL did not unpack Binaries/hotdogb"; exit 1; }
+          echo "vendor firmware: $(du -sh "$d" | cut -f1)"
+          ls "$d"
+
       - name: Python dependencies
         run: |
           cd Mu-Silicium
