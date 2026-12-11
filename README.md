@@ -155,3 +155,24 @@ ASSERT_EFI_ERROR (Status = Not Found)
 
 已经做的两件事：`PcdDebugPropertyMask = 0x02`（断言只打印，不 `CpuDeadLoop`）、`DebugImageInfo.c` 跳过 4 MB 对齐的 `EFI_SYSTEM_TABLE_POINTER`。下一步是把 Project Aloha 的 `PatchedBinaries/` 与 `DeviceTreeBlob/` 搬过来对照——他们那份 Qcom 二进制是跑得起来的。
 
+
+## 板级包与上游补丁
+
+`devices/hotdogb/hakios/` 是 HakiOS 的板级描述（`board.dts` + `soc.dtsi`），拷进树的 `arch/arm64/boot/dts/hotdogb/` 即可。上游 `.gitignore` 把 `arch/arm64/boot/dts/*/` 整个忽略，因为那是 `tools/boards.py` 的输出位置，所以数据放在本仓库：
+
+```sh
+mkdir -p hakios/arch/arm64/boot/dts/hotdogb
+cp devices/hotdogb/hakios/board.dts devices/hotdogb/hakios/soc.dtsi \
+   hakios/arch/arm64/boot/dts/hotdogb/
+cd hakios && python3 tools/boards.py check     # 3 boards, 3 SoCs: ok
+```
+
+`patches/hakios/0001-boot-image-v2-page-4096.patch` 是对上游的三处改动，`-p1` 打在 HakiOS 根：
+
+- `arch/arm64/boot/mkboot.py` —— 页大小从 `uefi { }` 读（默认仍是 2048）；header v2 时 dtb 独立成段并写进 `dtb_size` / `dtb_addr`
+- `tools/boards.py` —— `uefi { }` 接受 `page-size`，`doctor` 打印 header 版本与页大小
+- `arch/arm64/boot/src/console.c` —— 横幅显示本机机型，而不是 `POCO X5 Pro`
+
+```sh
+cd hakios && git apply ../hackios-hotdogb/patches/hakios/0001-boot-image-v2-page-4096.patch
+```

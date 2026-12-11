@@ -1,0 +1,109 @@
+diff --git a/arch/arm64/boot/mkboot.py b/arch/arm64/boot/mkboot.py
+index 70f1181..0dc5a2c 100755
+--- a/arch/arm64/boot/mkboot.py
++++ b/arch/arm64/boot/mkboot.py
+@@ -37,7 +37,7 @@ PAYLOAD_MAX = 0x04000000         # what the payload reservation of the UEFI's me
+ # Android's boot image, version 0 to 2 (system/tools/mkbootimg): the addresses mkbootimg gives by default.
+ # The bootloaders that start these UEFIs take the kernel from its place in the file and ignore them.
+ BASE, KERNEL_OFFSET, RAMDISK_OFFSET, TAGS_OFFSET, DTB_OFFSET = 0x10000000, 0x00008000, 0x01000000, 0x00000100, 0x01f00000
+-PAGE = 2048
++PAGE = 2048                      # Android's default; a board whose bootloader wants another says page-size in uefi { }
+ RAMDISK = b'dummy'               # a bootloader may refuse an image without one; the UEFI never reads it
+ UEFI_FILES = ('SILICIUM_UEFI.fd', 'BootShim.bin', 'device-tree.dtb')
+ 
+@@ -55,8 +55,13 @@ def uefi_board(name):
+     return name, found[name]
+ 
+ 
+-def boot_image(kernel, header_version):
+-    """An Android boot image, version 0, 1 or 2, of a kernel and the placeholder ramdisk."""
++def boot_image(kernel, dtb, header_version, page_size):
++    """An Android boot image, version 0, 1 or 2, of a kernel, the placeholder ramdisk and a device tree.
++
++    From version 2 on the tree gets its own page-aligned slot at the end and the header says where it is
++    and how big it is. Appending it to the compressed kernel with the header's dtb-size left at 0 is what
++    the OnePlus 7T's bootloader reads as "no tree": it takes the image, then drops back to fastboot.
++    """
+     if header_version not in (0, 1, 2):
+         raise SystemExit(f'mkboot.py: boot image header version {header_version}: only 0, 1 and 2 are made here')
+     sha = hashlib.sha1()
+@@ -66,19 +71,22 @@ def boot_image(kernel, header_version):
+     if header_version >= 1:
+         sha.update(struct.pack('<I', 0))                  # recovery DTBO
+     if header_version >= 2:
+-        sha.update(struct.pack('<I', 0))                  # DTB
++        sha.update(struct.pack('<I', len(dtb)))            # DTB size
+     header = struct.pack('<8s10I16s512s32s1024s', b'ANDROID!', len(kernel), BASE + KERNEL_OFFSET,
+                          len(RAMDISK), BASE + RAMDISK_OFFSET, 0, 0, BASE + TAGS_OFFSET,
+-                         PAGE, header_version, 0, b'', b'', sha.digest(), b'')
++                         page_size, header_version, 0, b'', b'', sha.digest(), b'')
+     if header_version >= 1:
+         size = len(header) + 16 + (12 if header_version >= 2 else 0)
+         header += struct.pack('<IQI', 0, 0, size)
+     if header_version >= 2:
+-        header += struct.pack('<IQ', 0, BASE + DTB_OFFSET)
++        header += struct.pack('<IQ', len(dtb), BASE + DTB_OFFSET)
+ 
+     def page(data):
+-        return data + b'\0' * (-len(data) % PAGE)
+-    return page(header) + page(kernel) + page(RAMDISK)
++        return data + b'\0' * (-len(data) % page_size)
++    image = page(header) + page(kernel) + page(RAMDISK)
++    if header_version >= 2 and dtb:
++        image += page(dtb)
++    return image
+ 
+ 
+ def pack(shim, image, dtb, payload, uefi):
+@@ -101,7 +109,12 @@ def pack(shim, image, dtb, payload, uefi):
+                          f'it. Send big images over USB instead (bench ramdisk)')
+     blob = shim + image + payload
+     blob += b'\0' * (-len(blob) % 16)
+-    return boot_image(gzip.compress(blob, 6, mtime=0) + dtb, uefi.get('header_version', 1))
++    header_version = uefi.get('header_version', 1)
++    kernel = gzip.compress(blob, 6, mtime=0)
++    if header_version < 2:
++        kernel += dtb            # versions 0 and 1 declare nothing: the tree rides behind the kernel
++        dtb = b''
++    return boot_image(kernel, dtb, header_version, uefi.get('page_size', PAGE))
+ 
+ 
+ def main():
+diff --git a/arch/arm64/boot/src/console.c b/arch/arm64/boot/src/console.c
+index 6585b45..ff98643 100644
+--- a/arch/arm64/boot/src/console.c
++++ b/arch/arm64/boot/src/console.c
+@@ -37,7 +37,7 @@ console_banner(void)
+ 	console_attribute(EFI_TEXT_ATTRIBUTE(EFI_TEXT_LIGHTCYAN, EFI_TEXT_BLACK));
+ 	print("+--------------------------------------------------+\n");
+ 	console_attribute(EFI_TEXT_ATTRIBUTE(EFI_TEXT_LIGHTGRAY, EFI_TEXT_BLACK));
+-	print("  Open XNU boot environment  /  POCO X5 Pro\n\n");
++	print("  Open XNU boot environment  /  OnePlus 7T\n\n");
+ }
+ 
+ static void
+diff --git a/tools/boards.py b/tools/boards.py
+index d9f255a..c7de2a1 100755
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -177,7 +177,8 @@ BOARD_SCHEMA = {
+     'storage': {'type_guid': (str, True), 'unique_guid': (str, True), 'first_lba': (U64, True), 'last_lba': (U64, True),
+                 'write_first': (U64, True)},
+     'loader': {'fb_base': (U64, False), 'log_other_cpu': (bool, False), 'uefi_charger': (bool, False)},
+-    'uefi': {'fd_base': (U64, True), 'fd_size': (int, True), 'header_version': (int, False)},
++    'uefi': {'fd_base': (U64, True), 'fd_size': (int, True), 'header_version': (int, False),
++             'page_size': (int, False)},
+     'boot': {'fastboot_product': (str, True), 'cpus': (int, True), 'bootargs': ([str], True)},
+ }
+ # every key and section name with an underscore, as a word: what as_written() writes with dashes
+@@ -1904,7 +1905,9 @@ def doctor_text(name, board, soc, mine, directory):
+     step('Step 2. The UEFI')
+     uefi = board.get('uefi')
+     if uefi:
+-        ok(f'uefi {{ }}: fd-base {uefi["fd_base"]:#x}, fd-size {uefi["fd_size"]:#x}')
++        ok(f'uefi {{ }}: fd-base {uefi["fd_base"]:#x}, fd-size {uefi["fd_size"]:#x}' +
++           (f', header v{uefi["header_version"]}' if "header_version" in uefi else '') +
++           (f', page {uefi["page_size"]}' if "page_size" in uefi else ''))
+     else:
+         todo('no uefi { } section: fd-base and fd-size of the phone\'s Mu-Silicium port (./bench, mkboot.py and '
+              'tools/image.py pack the boot image with them)')

@@ -1,0 +1,50 @@
+/dts-v1/;
+
+// OnePlus 7T. Started by tools/boards.py new from hotdogb.dts.
+// Every value here is to be checked against the device before it is relied on (Documentation/porting.md).
+/ {
+	name = "hotdogb";                       // what the loader puts in /chosen/darwin-board
+	description = "OnePlus 7T";
+	soc = "sm8150";
+
+	// Nothing yet: a feature is listed once its driver has been seen to work on this board
+	// (Documentation/porting.md goes through them in the order to try).
+	features = <>;
+
+	backlight {
+		type = "soft";
+	};
+
+	// The keys on the PMICs, for the feature "buttons-pmic": SPMI slave << 8 | the high byte of the
+	// peripheral's registers.
+	buttons {
+		pon = <0x008>;
+		pon-name = "the PM8150's power-on block";
+		volume-up = <0x0c5>;
+		volume-up-name = "GPIO6 of the PM8150";
+	};
+
+	// The PMIC's real-time clock, read once at boot (rtc=0 leaves it alone): SPMI slave << 8 | the high byte
+	// of its RTC_RW block's registers.
+	rtc {
+		peripheral = <0x060>;
+		name = "the PM8150's RTC";
+	};
+
+	// Its UEFI, as arch/arm64/boot/mkboot.py packs it for `fastboot boot`. The three files live in
+	// firmware/hotdogb/uefi/ (never published): FD from Mu-Silicium's hotdogbPkg, BootShim built for the
+	// same memory map, and the phone's own device tree.
+	loader {
+		// The firmware's Display Reserved window: the 24 MB at 0x9C000000 that MemoryMapLib.c hands the
+		// display driver, the same address raphael's port reports. What the loader prints at start
+		// ("display 1080 x 2400 at ...") is this number, so it is checked on the phone either way.
+		fb-base = <0x9c000000>;
+	};
+
+	uefi {
+		fd-base = <0x9FC00000>;      // where the UEFI runs: FD_BASE of the port's memory map
+		fd-size = <0x300000>;        // the size of SILICIUM_UEFI.fd
+		header-version = <2>;        // this ABL reads v1 with no tree declared as "nothing to boot"
+		page-size = <4096>;          // ...and pages the image at 4096, not Android's default 2048
+	};
+};
