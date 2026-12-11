@@ -98,15 +98,25 @@ cd Mu-Silicium && python3 build_uefi.py -d hotdogb -r DEBUG
 
 另外 `Mu_Basecore` 有 6 个嵌套子模块，漏了会在 `MdePkg.dec(33)` 报 `MipiSysTLib/mipisyst` 不存在。
 
-## 关于 dtbo（结论修正过两次）
+## 关于 dtbo：为什么这里得清空
 
-一开始写的是「`fastboot boot` 不写 dtbo 分区，所以不用管它」。前半句对，后半句**错**：ABL 在交出控制权前会读 `dtbo` 做机型/overlay 匹配，内容不对就原地不动——`fastboot boot` 照样打印 `OKAY`，但机器停在 fastboot，不重启也不上屏。这就是「卡 fb」。
+`fastboot boot` 不写 `dtbo` 分区，但它**读**。ABL 按 boot image 的 header 版本决定走哪条路：
 
-实测把 `dtbo` 分区**清空**（清零，不是刷别家机型的 overlay）之后，同一个镜像立刻被启动、UEFI 上屏。所以：
+| header | ABL 怎么对待 dtb |
+|---|---|
+| v0 / v1 | header 里没有 dtb 字段，树只能挂在 kernel 后面，ABL 不拿它做 base + overlay 合成 |
+| v2 | 从 header 读 `dtb_size` / `dtb_addr`，拿它当 base，再去 `dtbo` 分区找 overlay 合成（`QcomModulePkg/Library/BootLib/LocateDeviceTree.c`） |
+
+我们用 v2 把树塞进镜像，ABL 就开始合成。合成不成功它不交出控制权——`fastboot boot` 照样回 `OKAY`，机器停在 fastboot，这就是「卡 fb」。把 `dtbo` 清空之后 ABL 跳过合成、直接用镜像里的树，UEFI 立刻起来。
+
+**不是 board-id 的问题**：本机 dtb 与 `dtbo` 里那 16 个 entry 的 `qcom,board-id` 全是 `<0x08 0x00>`、`qcom,msm-id` 全是 `<0x153 0x20000>`，id 完全一致，失败发生在合成阶段而不是匹配阶段。
+
+**Project Aloha 的 hotdogb 为什么不用清**：他们的镜像根本不让 ABL 走这条路。`build_cfg/sm8150.json` 里是 `header_version: 0`、`pagesize: 4096`，`PythonLibs/PostBuild.py` 对 `header_version < 2` 把 dtb 直接追在 gzip 后的 kernel 尾巴上，header 里一个字都不写。他们的树是 `DeviceTreeBlob/Android/android-hotdogb.dtb`，**727,947 B**——完整合并过的树，不是 102 KB 的 base。v0 下 ABL 不做合成，`dtbo` 分区内容与启动无关，出厂 dtbo 留着也能起。
+
+所以不是「Aloha 有特权」，是 header 版本选得不同。这里也打了 v0 的对照镜像（`hotdogb-uefi-v0.img`，1,286,144 B，dtb 102,711 B 挂在 gzip 之后）：如果它在原厂 dtbo 下能起，就可以把 dtbo 恢复回去，以后不必为了启动先清分区。
 
 - 分区内容不会被写（`fastboot boot` 只走 RAM），不用备份来备份去
-- 但**内容会影响启动**：必须是这台机器自己的 overlay，或者空的，不能是别的机型的
-- 原厂 `dtbo.img` 留着，随时能刷回去；清空后想恢复就是 `fastboot flash dtbo dtbo.img`
+- 原厂 `dtbo.img` 留着，随时能刷回去；`fastboot flash dtbo dtbo.img` 就恢复
 
 ## 数据来源与边界
 
