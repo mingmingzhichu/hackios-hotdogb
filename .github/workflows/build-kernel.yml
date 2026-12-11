@@ -56,11 +56,13 @@ jobs:
       - name: Install build tools
         run: |
           # gawk, LLVM (host tools), Python 3.12 and xz, per scripts/setup-macos.sh;
-          # stage1.sh builds mig/tcsh/unifdef from source, which needs autotools
-          brew install autoconf automake libtool gawk xz python@3.12
+          # stage1.sh builds mig/tcsh/unifdef from source, which needs autotools;
+          # llvm is needed by the loader: lld-link ships there, not with Xcode
+          brew install autoconf automake libtool gawk xz python@3.12 llvm
           cd hakios && ./scripts/setup-macos.sh --install || true
           xcrun --sdk iphoneos --show-sdk-path
           xcrun --find clang
+          "$(brew --prefix llvm)/bin/lld-link" --version | head -1
 
       - name: Build the kernel
         working-directory: hakios
