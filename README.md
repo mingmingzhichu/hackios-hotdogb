@@ -13,8 +13,8 @@
 | 硬件参数核对（GIC / timer / CPU / 帧缓存 / UEFI 固件区） | 完成，见 [docs/ANALYSIS.md](docs/ANALYSIS.md) |
 | 从本机 `xbl.img` 解出 UEFI 平台配置 `uefiplat.cfg` | 完成，[tools/cfg-to-memmap.py](tools/cfg-to-memmap.py) 已能生成内存图 |
 | 从本机 `xbl.img` 提取 DXE 驱动 | 完成，79 个 `.efi/.inf/.depex` + 44 个 RawFiles，`DXE.inc` 的 41 个引用零缺失 |
-| `hotdogbPkg`（UEFI 设备包） | 完整，MemoryMapLib 由本机配置生成 |
-| UEFI 编译 | 进行中（Mu-Silicium 已就位、补丁已应用、子模块拉取中） |
+| `hotdogbPkg`（UEFI 设备包） | 完整，MemoryMapLib 由本机配置生成；`RAW.inc` 已按本机 44 个 RawFiles 重写 |
+| UEFI 编译 | **通过**，`SILICIUM_UEFI.fd` 3.0 MB / 138 个 FFS / 48 个 PE 全过校验，出 `Mu-hotdogb.img`（1.3 MB） |
 | XNU loader 平台描述 | 未做（`platform_hotdogb`，参数可从 raphael 直接沿用） |
 | 触摸驱动 | 未做（Synaptics S3706A over I2C，raphael 是 Goodix over SPI） |
 | 真机启动 | 未做 |
@@ -66,10 +66,28 @@ cp -r devices/hotdogb/uefi/files/. Mu-Silicium/
 # 3. 本机固件：xbl.img / boot.img 不进仓库，放本地
 cp /path/to/xbl.img out/hotdogb/firmware/xbl.img
 python3 tools/extract-hotdogb-uefi.py  # 生成 Mu-Silicium/Binaries/hotdogb
+python3 tools/extract-dtb.py /path/to/stock-boot.img Mu-Silicium/Resources/DTBs/hotdogb.dtb
 
 # 4. 编译
 cd Mu-Silicium && python3 build_uefi.py -d hotdogb -r DEBUG
 ```
+
+## 让它在 Linux 上编译通过要动的四处
+
+从 raphael 抄过来的设备包直接塞进 Mu-Silicium 会卡在四个地方，全部是「Windows 上能过、Linux 上过不去」或者「本机固件和 raphael 不一样」：
+
+1. **`RAW.inc` 引用了 raphael 的文件**。原文件列了 38 个 RawFiles，其中 16 个（`BATTERY.PROVISION1/2`、`NVT./SUNWODA.` 变体、7 张 raphael 面板 XML）本机固件里根本没有，而本机多出来的 22 个（7T 的 sofef03f 系列面板、开机图、`BDS_Menu.cfg`）没人引用。现按 `Binaries/hotdogb/RawFiles` 实际 44 个文件重写：27 个面板放进 `USE_CUSTOM_DISPLAY_DRIVER == 1` 分支，17 个配置/图片无条件。能对上名字的 22 个沿用原 GUID，其余用 `uuid5` 派生，重跑结果稳定。
+2. **位图过不了 EDK2 的检查**。7 张 4bpp/8bpp 索引位图被 `Bmp Image Encoding Check` 判失败（它只认 24bpp 未压缩），用 PIL 转成 24bpp RGB，原件留成 `*.bmp.orig`。
+3. **`BootManagerLib.inf` 少了 `XnuLoader.c`**。rapheal 的补丁只改了 `[Sources]`，文件本身没进 diff。这份 `XnuLoader.c/.h` 现在放在 `uefi/files/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/`。
+4. **`Mu-Basetools` / `OneCrypto` 下不下来**。Mu 的 ext_dep 走 GitHub Release，国内基本拉不动；`mu_nasm` 走 Azure feed 且需要 mono。前者把 `basetoolsbin_ext_dep.yaml` 和 `OneCrypto_ext_dep.json` 的 `source` 指到 `file://` 本地文件即可（sha256 对得上，SDE 照常解包），后者 `apt install mono-complete`。
+
+另外 `Mu_Basecore` 有 6 个嵌套子模块，漏了会在 `MdePkg.dec(33)` 报 `MipiSysTLib/mipisyst` 不存在。
+
+## 关于 dtbo 和清数据
+
+**不用刷空 dtbo，也不用清数据。** `fastboot boot` 全程不碰 `dtbo` 分区：ABL 只按 boot header 把 kernel / ramdisk 摆进 RAM，BootShim 再把 UEFI FD 拷到 `0x9FC00000`。`hotdogb.toml` 里的 `append_dtb = true` 只是把一份 DTB 挂在 kernel 后面让 ABL 安心，UEFI 自己不看它（硬件信息来自运行时生成的 ACPI 表）。
+
+反过来，清空 `dtbo` 在 hotdogb 上有风险：它是独立分区、ABL 启动时会校验，清零容易把机器踢回 fastboot/`900e`。要恢复还得多刷一次原厂镜像。
 
 ## 数据来源与边界
 
