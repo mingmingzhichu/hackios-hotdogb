@@ -16,6 +16,12 @@ Mu-Silicium/
 # （devices/hotdogb/uefi/board/device-tree.dtb.b64），apply.sh 会解码成
 # Resources/DTBs/hotdogb.dtb 给 mkboot/pack-bootimg 用。CI 没有固件可抽。
 
+# 例外：hotdogb 的原厂 DXE 固件必须跟着设备包走 —— Project-Silicium/Device-Binaries
+# 没有这颗机型，子模块拉下来是空的，UEFI 构建会死在 gen-raw-inc。见
+# devices/hotdogb/uefi/firmware/README.md。
+!devices/hotdogb/uefi/firmware/
+!devices/hotdogb/uefi/firmware/**
+
 # HakiOS 本体（按 README 叠加，不复制进来）
 xnu/ xnu-src/ xnu-deps/ userland/ sysimage/ prebuilt/
 

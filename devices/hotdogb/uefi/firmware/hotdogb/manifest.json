@@ -1,0 +1,606 @@
+{
+  "xbl_sha256": "16079f32e65576413197d1ee69e2cb2f5e72ff2c958da1169c7edd639db739e6",
+  "dxe_volume_bytes": 9672008,
+  "modules": [
+    {
+      "name": "DxeMain",
+      "type": "DXE_CORE",
+      "path": "MdeModulePkg/Core/Dxe/DxeMain",
+      "file_guid": "D6A2CB7F-6A18-4E2F-B43B-9920A733700A",
+      "sha256": "31e2507583e842464a996f4edd8c6b4db337006a27c08d0a12b1f1695ae8995a"
+    },
+    {
+      "name": "CpuDxe",
+      "type": "DXE_DRIVER",
+      "path": "ArmPkg/Drivers/CpuDxe/CpuDxe",
+      "file_guid": "B8D9777E-D72A-451F-9BDB-BAFB52A68415",
+      "sha256": "0d674f512ea0e5fd74e1e69eaccefa4b1f07669bbebb4e327aeb20d093322c97"
+    },
+    {
+      "name": "RuntimeDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Core/RuntimeDxe/RuntimeDxe",
+      "file_guid": "B601F8C4-43B7-4784-95B1-F4226CB40CEE",
+      "sha256": "a0eb18e005718ff760b7921352d869322433981930a9b5eb6f2a35aaeb1272b0"
+    },
+    {
+      "name": "SecurityStubDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe",
+      "file_guid": "F80697E9-7FD6-4665-8646-88E33EF71DFC",
+      "sha256": "ae82b81d0184534e335e48e69c3841edce93d0be54af0cb971c87cf357a650f7"
+    },
+    {
+      "name": "SecRSADxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/SecRSADxe/SecRSADxe",
+      "file_guid": "32C71E68-83A8-46ED-AED1-094E71B12057",
+      "sha256": "eee03d559db93392ddc77c641bf22178b3aad0be19c384dd4b02cd03ead08502"
+    },
+    {
+      "name": "ASN1X509Dxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/ASN1X509Dxe/ASN1X509Dxe",
+      "file_guid": "C2F9A4F5-F7B4-43E7-BA99-5EA804CC103A",
+      "sha256": "1f8a3edb9fc93fe36d459b318167cef13a89e66e24bb9585ffee783f995dc405"
+    },
+    {
+      "name": "VerifiedBootDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/VerifiedBootDxe/VerifiedBootDxe",
+      "file_guid": "A25F5839-4D55-428F-8F0B-5CE1D565F53E",
+      "sha256": "5af7347332540a49428f115fad84cad38f1b58b6cd249cb0bb747dc46b591a94"
+    },
+    {
+      "name": "ScmDxeLA",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/TzDxe/ScmDxeLA",
+      "file_guid": "2D7A83E3-E343-4FFB-9109-631F2EE11694",
+      "sha256": "f7d89a334ac0c5c0aae0b839295fcc7d5a05781d2afd73b22efca35179b760f4"
+    },
+    {
+      "name": "TzDxeLA",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/TzDxe/TzDxeLA",
+      "file_guid": "6925FAD3-E243-4B69-AD61-3F978C8ABC60",
+      "sha256": "72edc314e49516d7ad6de918e8c7a7221f46f32bda1b8f388f49a2debb77087b"
+    },
+    {
+      "name": "WatchdogTimer",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer",
+      "file_guid": "F099D67F-71AE-4C36-B2A3-DCEB0EB2B7D8",
+      "sha256": "c2df9493e1a581bbe6095a4fbfce30c4b90b050a8220526e1a99defc3f60d90a"
+    },
+    {
+      "name": "CapsuleRuntimeDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/CapsuleRuntimeDxe/CapsuleRuntimeDxe",
+      "file_guid": "42857F0A-13F2-4B21-8A23-53D3F714B840",
+      "sha256": "527204e4dd0904b6b598ecce1690d247a61407e6a70ae355f6bedcbd5d6fa9f0"
+    },
+    {
+      "name": "RscRtDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/ReportStatusCodeRouter/RuntimeDxe/RscRtDxe",
+      "file_guid": "D93CE3D8-A7EB-4730-8C8E-CC466A9ECC3C",
+      "sha256": "3ce600cedaedc5861a4f8b84398b3bf472e0ce0e51d25d6bdc8f1dbe0b8226f5"
+    },
+    {
+      "name": "SCHandlerRtDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/StatusCodeHandler/RuntimeDxe/SCHandlerRtDxe",
+      "file_guid": "6C2004EF-4E0E-4BE4-B14C-340EB4AA5891",
+      "sha256": "47ba86e0a1d8c313c6acead7d0daed5666dd6640218fda52c75c8e0b3362c78f"
+    },
+    {
+      "name": "VariableDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/VariableDxe/VariableDxe",
+      "file_guid": "2B0ECDCE-01AE-446E-9FFD-C4217DE0340F",
+      "sha256": "14d2483abc37b32821cc12f264f43a2d2722db136c8b15a983a29aa65254abe9"
+    },
+    {
+      "name": "EmbeddedMonotonicCounter",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/EmbeddedMonotonicCounter/EmbeddedMonotonicCounter",
+      "file_guid": "37795BA0-E1CF-4ED5-BD8B-16DF6BCB1E1A",
+      "sha256": "369fbceca28eb9dcca26a586b30f7bc4526754f3bdb7864120196bf8009e4fe9"
+    },
+    {
+      "name": "SimpleTextInOutSerial",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/SimpleTextInOutSerialDxe/SimpleTextInOutSerial",
+      "file_guid": "857A8741-0EEC-43BD-9482-27D14ED47D72",
+      "sha256": "d2632382f22fbdd23be68b55f3b9bc8f3bb6aaedf6cf0e514b45eebbc08e9f15"
+    },
+    {
+      "name": "ResetRuntimeDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/ResetRuntimeDxe/ResetRuntimeDxe",
+      "file_guid": "3AE17DB7-3CC5-4B89-9304-9549211057EF",
+      "sha256": "44f84a68aee63afaa685256307db6ddb8c315df58b7425e967a0d07b5251cafb"
+    },
+    {
+      "name": "RealTimeClockRuntimeDxe",
+      "type": "DXE_DRIVER",
+      "path": "EmbeddedPkg/RealTimeClockRuntimeDxe/RealTimeClockRuntimeDxe",
+      "file_guid": "B336F62D-4135-4A55-AE4E-4971BBF0885D",
+      "sha256": "7b27adf55b0246017e6b980823150ef4b117d5c1af491b9c1014bdd3fcae356c"
+    },
+    {
+      "name": "MetronomeDxe",
+      "type": "DXE_DRIVER",
+      "path": "EmbeddedPkg/MetronomeDxe/MetronomeDxe",
+      "file_guid": "4C6E0267-C77D-410D-8100-1495911A989D",
+      "sha256": "e0ae57cd1ccd7c3d3500c09cc457576f2e42bd31b73afc1ca661019e32e19360"
+    },
+    {
+      "name": "PrintDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/PrintDxe/PrintDxe",
+      "file_guid": "79E4A61C-ED73-4312-94FE-E3E7563362A9",
+      "sha256": "ccc5b5f9d4164eb4388b60d30bac59e0feb129df4171e09e2c1f837bc9bea851"
+    },
+    {
+      "name": "DevicePathDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/DevicePathDxe/DevicePathDxe",
+      "file_guid": "9B680FCE-AD6B-4F3A-B60B-F59899003443",
+      "sha256": "6bb4784223a62977281b4938a749e83f1865199e2fd35cd208293ebf73c75d78"
+    },
+    {
+      "name": "ConPlatformDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/Console/ConPlatformDxe/ConPlatformDxe",
+      "file_guid": "51CCF399-4FDF-4E55-A45B-E123F84D456A",
+      "sha256": "137c77ae48a0e19be189216b86c221b703b400fbba5b66da9bba856f984eb4ea"
+    },
+    {
+      "name": "ConSplitterDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/Console/ConSplitterDxe/ConSplitterDxe",
+      "file_guid": "408EDCEC-CF6D-477C-A5A8-B4844E3DE281",
+      "sha256": "305b82b8cc10db11f056c1d1f8d13d7a6705ea119a0a42a1902bb6baa3b2f390"
+    },
+    {
+      "name": "GraphicsConsoleDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe",
+      "file_guid": "CCCB0C28-4B24-11D5-9A5A-0090273FC14D",
+      "sha256": "e77c24fd40da16c906db14ac611d6eaca28df928a0f133fc0d699aaa6d1b138f"
+    },
+    {
+      "name": "HiiDatabaseDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/HiiDatabaseDxe/HiiDatabaseDxe",
+      "file_guid": "348C4D62-BFBD-4882-9ECE-C80BB1C4783B",
+      "sha256": "815cca5cccc2405ae8cd8bf6a8fab4ef9a5a27512fc742b27df65fbf94a2c9d4"
+    },
+    {
+      "name": "FontDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/FontDxe/FontDxe",
+      "file_guid": "ED15FFD5-BC96-4107-9118-95366600188E",
+      "sha256": "405f4cf9111818e8020da9697f223754b41fe68907dcaf7efa78a80183ca50c3"
+    },
+    {
+      "name": "EnvDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/EnvDxe/EnvDxe",
+      "file_guid": "90A49AFD-422F-08AE-9611-E788D3804845",
+      "sha256": "795920b308d0f167eba8f620d8813f4b07906012a000229a7f97def2889ed294"
+    },
+    {
+      "name": "QcomWDogDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/QcomWDogDxe/QcomWDogDxe",
+      "file_guid": "040E1E61-0AFB-411B-9EC9-00F3FC59CC13",
+      "sha256": "904bda5bf5ae45c65374a195a2fe531495ad348afe33573832908593578a2dc3"
+    },
+    {
+      "name": "QcomMpmTimerDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/QcomMpmTimerDxe/QcomMpmTimerDxe",
+      "file_guid": "53D39438-814A-4D9C-87C1-07E8C713F4C4",
+      "sha256": "855b3e2ff60731d4fa6ef24aaf470aa7e1994a43a19e4d9e1fdc28332f846da7"
+    },
+    {
+      "name": "ArmGicDxe",
+      "type": "DXE_DRIVER",
+      "path": "ArmPkg/Drivers/ArmGic/ArmGicDxe",
+      "file_guid": "DE371F7C-DEC4-4D21-ADF1-593ABCC15882",
+      "sha256": "6f24381d4eb6410346a243e1d1c036a421237a510a57df570be4bb5fc53ea4ed"
+    },
+    {
+      "name": "TimerDxe",
+      "type": "DXE_DRIVER",
+      "path": "ArmPkg/Drivers/TimerDxe/TimerDxe",
+      "file_guid": "49EA041E-6752-42CA-B0B1-7344FE2546B7",
+      "sha256": "676664db7ccd5b7fab024ca6928ae00fa8fad52b9e369fbb69c6cdea4db9e37f"
+    },
+    {
+      "name": "ChipInfoDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/ChipInfoDxe/ChipInfoDxe",
+      "file_guid": "10E193DF-9966-44E7-B17C-59DD831E20FC",
+      "sha256": "7bc503738c321cf9fa4224f184dfcbdd1bfa8e59d7b645186af52a7a8b59d0fd"
+    },
+    {
+      "name": "SmemDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/SmemDxe/SmemDxe",
+      "file_guid": "F541D663-4A48-40AA-AABF-FF158CCAE34C",
+      "sha256": "a25928a2c7c5b81a09a3bfc4ae310c5f6995f5e67882f520a94e9df4f2190b0d"
+    },
+    {
+      "name": "ULogDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/ULogDxe/ULogDxe",
+      "file_guid": "E43128A8-8692-42B6-8AFA-676158578D18",
+      "sha256": "6f23bad526df970f178003b62bfa8f98d76199b743dc2a715fb012f7adcd80a3"
+    },
+    {
+      "name": "NpaDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/NpaDxe/NpaDxe",
+      "file_guid": "CB29F4D1-7F37-4692-A416-93E82E219711",
+      "sha256": "7d5b7d70cce8def78c7c4f0aa2ad92993b25eb48cb23d51a6c8c990f23e55348"
+    },
+    {
+      "name": "CmdDbDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/CmdDbDxe/CmdDbDxe",
+      "file_guid": "ABA01FF8-2CCB-4E12-8B2E-CD3F4A742993",
+      "sha256": "ed350297a52a284c4fecaf697353762c26ef0ce00f32834b77c04cf3045c096c"
+    },
+    {
+      "name": "RpmhDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/RpmhDxe/RpmhDxe",
+      "file_guid": "CB29F4D1-7F37-4692-A416-93E82E219766",
+      "sha256": "e7d518b5c689f73e1be7e6a613ad27d67c48d5182e2fed8e9d459128ab859000"
+    },
+    {
+      "name": "CPRDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/CPRDxe/CPRDxe",
+      "file_guid": "1B52138D-3FA3-4E50-B958-20887353F809",
+      "sha256": "4593fde399e2a8a515757f2378b018b96983bac359d15cedf3ff86729e6dd4b4"
+    },
+    {
+      "name": "PdcDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/PdcDxe/PdcDxe",
+      "file_guid": "B43C22DB-6333-490C-872D-0A73439059FD",
+      "sha256": "83dd3ba84438778e268dcd1d1eb403b4470fe23291f4bf38a81ca9b73b3e27e5"
+    },
+    {
+      "name": "DiskIoDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe",
+      "file_guid": "6B38F7B4-AD98-40E9-9093-ACA2B5A253C4",
+      "sha256": "9e30a3a79ee64c0548ae333fd9818b877af855c1ff9041c28b4dd09ba88b0477"
+    },
+    {
+      "name": "PartitionDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe",
+      "file_guid": "1FA1F39E-FEFF-4AAE-BD7B-38A070A3B609",
+      "sha256": "d383c12e60018ca7e06972709135cb2e3f91f908196f47998531ce8b5e6822ac"
+    },
+    {
+      "name": "Fat",
+      "type": "DXE_DRIVER",
+      "path": "FatPkg/EnhancedFatDxe/Fat",
+      "file_guid": "961578FE-B6B7-44C3-AF35-6BC705CD2B1F",
+      "sha256": "7be5d1ae5e18b2c2bd86d793f35285c79ec05d0667c6e4e2900a583a85f32bf8"
+    },
+    {
+      "name": "EnglishDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe",
+      "file_guid": "CD3BAFB6-50FB-4FE8-8E4E-AB74D2C1A600",
+      "sha256": "b8d76fd4afafbf738c4a82a3187474ac88098712cb7c0a502a90676f72555a56"
+    },
+    {
+      "name": "FvSimpleFileSystemDxe",
+      "type": "DXE_DRIVER",
+      "path": "MdeModulePkg/Universal/FvSimpleFileSystemDxe/FvSimpleFileSystemDxe",
+      "file_guid": "907125C0-A5F1-11E3-A3FE-A3198B49350C",
+      "sha256": "c1ec803343917b163dfa97b3ff0218e6b42bf9e9166cf8985428cacb75dd9067"
+    },
+    {
+      "name": "DALSYSDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/DALSYSDxe/DALSYSDxe",
+      "file_guid": "8E9BD160-B184-11DF-94E2-0800200C9A66",
+      "sha256": "9a9bdb1fd732494932ff46363314b0335ec591f496c209bd871be959c3651670"
+    },
+    {
+      "name": "ClockDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/ClockDxe/ClockDxe",
+      "file_guid": "4DB5DEA6-5302-4D1A-8A82-677A683B0D29",
+      "sha256": "87b55ee7720697dfb43028fc0df943d6359c373d982396f53fe0b740da2203a5"
+    },
+    {
+      "name": "HALIOMMUDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe",
+      "file_guid": "9A00771F-36D4-4DD5-8916-C48ED9B16B86",
+      "sha256": "a07a4f7460dc22766d1c4a3d056b7c64bb40f3903fa92d104087ce38f11da259"
+    },
+    {
+      "name": "HWIODxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/HWIODxe/HWIODxe",
+      "file_guid": "AF9763A2-033B-4109-8E17-56A98D380C92",
+      "sha256": "06879a80a6d39c9466b7a534dd68521c2216c980a9b2e06be3bb25e8bf5e9095"
+    },
+    {
+      "name": "GpiDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/GpiDxe/GpiDxe",
+      "file_guid": "569EA0DE-B557-4043-84CF-01103FE516E5",
+      "sha256": "085f0df546f66733f1cad9e4dcc044d98d4b37e5cf0b9ece3f8edf897c661a47"
+    },
+    {
+      "name": "I2CDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/I2CDxe/I2CDxe",
+      "file_guid": "04DE8591-D2B3-4077-BBBE-B12070094EB6",
+      "sha256": "1b2d1591fe478d44efc8a8a29f1a29aad83fb444e7c3377a0e383bcb3901505f"
+    },
+    {
+      "name": "SPMIDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/SPMIDxe/SPMIDxe",
+      "file_guid": "2A7B4BEF-80CD-49E1-B473-374BA4D673FC",
+      "sha256": "6d875c24670b85bcc2496c9825d11f083ed9d5d535e8d8e92d30985f79410591"
+    },
+    {
+      "name": "SdccDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/SdccDxe/SdccDxe",
+      "file_guid": "F10F76DB-42C1-533F-34A8-69BE24653110",
+      "sha256": "4a523b16cd45b452eb4c3020ea7afff7ca7037c031b4ee89a566f3fb2c7afdbe"
+    },
+    {
+      "name": "UFSDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/UFSDxe/UFSDxe",
+      "file_guid": "0D35CD8E-97EA-4F9A-96AF-0F0D89F76567",
+      "sha256": "70d95e938b1d87bd904ec0499c5c4f9a539bcff7b1c08a390f9e430c4ed5c7b1"
+    },
+    {
+      "name": "TLMMDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/TLMMDxe/TLMMDxe",
+      "file_guid": "8681CC5A-0DF6-441E-B4B8-E915C538F067",
+      "sha256": "f018b6adbcb568f14a226b1950bff3bbb95574eae74d7d97e0abcfeb45d02c7b"
+    },
+    {
+      "name": "DisplayDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/DisplayDxe/DisplayDxe",
+      "file_guid": "4138022F-06C7-4F79-9C94-7E33B511A4E7",
+      "sha256": "541cc277efb3f3c893fdc41d913de86c37bfdc96f24abe163f44f2d2912b352a"
+    },
+    {
+      "name": "PlatformInfoDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/PlatformInfoDxe/PlatformInfoDxe",
+      "file_guid": "B105211B-BBBD-4ADD-A3B0-D1CF4A52154C",
+      "sha256": "d3bfdff11ea4b2c2dba541b37c3f83d92d1b0d82eac46ba25fae8478ad026bcd"
+    },
+    {
+      "name": "ButtonsDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/ButtonsDxe/ButtonsDxe",
+      "file_guid": "5BD181DB-0487-4F1A-AE73-820E165611B3",
+      "sha256": "672aa0638557ce4566a273db8391ec3928d5e84da94528332e9acfd6398998c6"
+    },
+    {
+      "name": "PmicDxeLa",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/PmicDxe/PmicDxeLa",
+      "file_guid": "5776232E-082D-4B75-9A0E-FE1D13F7A5D9",
+      "sha256": "be99fce7bf6de4427d7397271d88e234dab3e5ec98062c3b89b81ad0696f7fdd"
+    },
+    {
+      "name": "OGaugeAuth",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/OGaugeAuthDxe/OGaugeAuth",
+      "file_guid": "3AEC2036-C55A-569F-9BD6-B144A55DF39F",
+      "sha256": "81041a85440526f7043d761175e6d05817bc1828c216649a9df681902544afce"
+    },
+    {
+      "name": "ChargerExDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/ChargerExDxe/ChargerExDxe",
+      "file_guid": "2E3042F3-2BB9-463F-8866-56D75B7C4AB0",
+      "sha256": "acba04a34b5edf87af2d03e63b962cd21180dbe0136cf1ac06ee958afee9e89c"
+    },
+    {
+      "name": "QcomChargerDxeLA",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/QcomChargerDxe/QcomChargerDxeLA",
+      "file_guid": "4BCE7F36-428E-4393-99E3-7E0844404DBA",
+      "sha256": "84269760c8bc3f4ed1a6c1ffddffe34047a01bdfef9c1b6da94d99bfd3090977"
+    },
+    {
+      "name": "UsbPwrCtrlDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/UsbPwrCtrlDxe/UsbPwrCtrlDxe",
+      "file_guid": "11FAED4C-B21F-4D88-8E48-C4C28A1E50DF",
+      "sha256": "4d7fa59411be423b1100e570c394c9ed0bfa197789ce2d888ef007fa453e73ee"
+    },
+    {
+      "name": "AdcDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/AdcDxe/AdcDxe",
+      "file_guid": "5A5CB8CA-9382-4E0C-B383-77FB517CD9EB",
+      "sha256": "acc348b56889035f3c3b5d64fd556793a1eeccf267ce9c4d5ef1406b4ea38721"
+    },
+    {
+      "name": "OppoProject",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/OcdtDxe/OppoProject",
+      "file_guid": "68A710AB-A58D-4C0B-BE1E-5F6EE2C36AD8",
+      "sha256": "db632e58bc79efd29399fb7bf6c53486a45c2f2b33dacf328dff3a1d2a1c98fc"
+    },
+    {
+      "name": "TsensDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/TsensDxe/TsensDxe",
+      "file_guid": "F09AD92E-485C-9CDB-3E05-3385C38F94CC",
+      "sha256": "9143506796714e61c0980e65d1f063b15084e9c761b2b9ffdc7450d4d335ff1b"
+    },
+    {
+      "name": "LimitsDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/LimitsDxe/LimitsDxe",
+      "file_guid": "F09AD92E-4E91-490F-AB99-E69939B840B2",
+      "sha256": "594c02b558a6702c6ad3367b475e045fae8ed4b43a259c8894861b2ea9406382"
+    },
+    {
+      "name": "DDRInfoDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/DDRInfoDxe/DDRInfoDxe",
+      "file_guid": "7DB0793A-4402-4BE1-906E-D0FABAD2707E",
+      "sha256": "c65c9f95c2b55d6faf0e43a5e089441a414043d07f49557775d3013cdba60c03"
+    },
+    {
+      "name": "UsbfnDwc3Dxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/UsbfnDwc3Dxe/UsbfnDwc3Dxe",
+      "file_guid": "94F8A6A7-DC34-4101-88C1-99179CCEAE83",
+      "sha256": "366271768f291df023b3d0c8f08483a9e679d851ddb5ca4874f1e7f4713b51f9"
+    },
+    {
+      "name": "UsbMsdDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/UsbMsdDxe/UsbMsdDxe",
+      "file_guid": "5AF77F10-90DF-4E7E-8325-A17EC09D5443",
+      "sha256": "693609e2fd9ffecb43932ab51b9a0ae9c60302edd463c43a3a8ec12eb2278378"
+    },
+    {
+      "name": "UsbDeviceDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/UsbDeviceDxe/UsbDeviceDxe",
+      "file_guid": "3299A266-15F0-4346-8318-716336736D3E",
+      "sha256": "28af3c03a03c6199ae386c643194f58d581c44d614c60438815fbfad5dcca3ea"
+    },
+    {
+      "name": "UsbConfigDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe",
+      "file_guid": "CD823A4D-7DEC-4531-AE5D-4134FA4127B8",
+      "sha256": "84d6718a6004e7b078fdf9e264f36a938d215577dc1b9cd1cd0db53a21af8c15"
+    },
+    {
+      "name": "HashDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/HashDxe/HashDxe",
+      "file_guid": "3ADF8DDA-1850-44C5-8C63-BB991849BC6F",
+      "sha256": "a680bdc8ee8ddaa745fe73c88b7269f1e227688cabc0a19550a7acb0f3f032a2"
+    },
+    {
+      "name": "CipherDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/CipherDxe/CipherDxe",
+      "file_guid": "5F0937CD-73F9-445E-B320-BB6FD5D3CBDE",
+      "sha256": "dc9127781adc8c6dd4bae57c4981b82116922105b31b021295e57c0a177afe00"
+    },
+    {
+      "name": "RngDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/RNGDxe/RngDxe",
+      "file_guid": "B0D3689E-11F8-43C6-8ECE-023A29CEC35B",
+      "sha256": "83c0b1d5704ad09f4e27e3a700624cdc150a01ff3b0979c2e91e2fcdb40bdfdd"
+    },
+    {
+      "name": "PhoenixDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/PhoenixDxe/PhoenixDxe",
+      "file_guid": "82ACEBF1-DA4C-41DD-BE84-68EC2AA32DB9",
+      "sha256": "8f87f02d82b697875026c600b38b0032239f7270c531510a8bcca68ee9e64d90"
+    },
+    {
+      "name": "QcomBds",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/QcomBds/QcomBds",
+      "file_guid": "5A50AA81-C3AE-4608-A0E3-41A2E69BAF94",
+      "sha256": "0f79685f61942d7e6ab78fcb91f73824363568a89804b5fcdbd66be6cf0c8d7b"
+    },
+    {
+      "name": "PILDxe",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/PILDxe/PILDxe",
+      "file_guid": "1D317734-4083-47C6-83EA-E3A42F2A6BFF",
+      "sha256": "d151624bc716a3b01c3792f77f54d26fa3a2a7859ab88c4ac86f52ca84082603"
+    },
+    {
+      "name": "QcomChargerApp",
+      "type": "APP",
+      "path": "QcomPkg/Application/QcomChargerApp/QcomChargerApp",
+      "file_guid": "EEE9C2B1-16CA-4F34-87EA-2E6D1E160CC4",
+      "sha256": "7698b727d98c6ada6403342fc90cf9eba0013732b9d10d87afb23e58e50c3532"
+    },
+    {
+      "name": "ShmBridgeDxeLA",
+      "type": "DXE_DRIVER",
+      "path": "QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA",
+      "file_guid": "9C1EB71F-DD6C-4ED5-9F6A-5CC0CA789F16",
+      "sha256": "833a84837b0e8d0ff9cf7048d4d6b2861ed8506a716d47030b9c2d584d4bad88"
+    }
+  ],
+  "raw_files": [
+    "BDS_Menu.cfg",
+    "logo1.bmp",
+    "Panel_truly_wqxga_dsc_cmd.xml",
+    "Panel_truly_wqxga_dsc_vid.xml",
+    "Panel_truly_wqxga_dual_cmd.xml",
+    "Panel_truly_wqxga_dual_vid.xml",
+    "Panel_sharp_4k_dsc_cmd.xml",
+    "Panel_sharp_4k_dsc_vid.xml",
+    "Panel_sharp_1080p_cmd.xml",
+    "Panel_truly_1080p_cmd.xml",
+    "Panel_truly_1080p_vid.xml",
+    "Panel_boe_amoled_wqhd_dsc_cmd.xml",
+    "Panel_boe_amoled_wqhd_dsc_vid.xml",
+    "Panel_primary_sharp_1080p_cmd.xml",
+    "Panel_secondary_truly_1080p_cmd.xml",
+    "Panel_samsung_s6e3fc2x01_1080_2340_61fps_dsc_cmd.xml",
+    "Panel_samsung_s6e3fc2x01_1080_2340_dsc_cmd.xml",
+    "Panel_samsung_s6e3ha8_1080_2340_dsc_cmd.xml",
+    "Panel_samsung_sofef03f_m_amoled_fhd_90fps_dsc_cmd.xml",
+    "Panel_oppo19696_boe_nt36672c_1080_2400_vid.xml",
+    "Panel_oppo19696_jdi_nt36672c_1080_2400_vid.xml",
+    "Panel-samsung_s6e3fc2x01_cmd.xml",
+    "Panel-samsung_oneplus_dsc_cmd.xml",
+    "Panel-samsung_sofef03f_m_fhd_dsc_cmd.xml",
+    "Panel_nt36850_truly_wqhd_cmd.xml",
+    "Panel_sdx55_truly_wqxga_dual_cmd.xml",
+    "Panel_sdx55_truly_wqxga_dual_vid.xml",
+    "Panel_sdx55_sharp_4k_dsc_cmd.xml",
+    "Panel_sdx55_sharp_4k_dsc_vid.xml",
+    "Panel_oppo19696_boe_nt36672c_1080_2400_vid.xml",
+    "boot_charger_poc1.bmp",
+    "battery_symbol_Soc10.bmp",
+    "battery_symbol_NoBattery.bmp",
+    "battery_symbol_Nocharger.bmp",
+    "battery_symbol_LowBatteryCharging.bmp",
+    "battery_symbol_LowBattery.bmp",
+    "tsens_thermal_symbol.bmp",
+    "tsens_thermal_err_symbol.bmp",
+    "battery_symbol_DebugBoot.bmp",
+    "battery_symbol_DebugStay.bmp",
+    "SecParti.cfg",
+    "uefipil.cfg",
+    "QcomChargerCfg.cfg",
+    "verifyboot.bmp",
+    "BATTERY.PROVISION"
+  ]
+}

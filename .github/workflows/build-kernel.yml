@@ -18,6 +18,9 @@ on:
   push:
     paths:
       - "devices/hotdogb/**"
+      # The vendor DXE firmware only matters to build-uefi; a change there must not
+      # spend macOS runner minutes (10x) on a kernel build.
+      - "!devices/hotdogb/uefi/firmware/**"
       - ".github/workflows/build-kernel.yml"
 
 permissions:

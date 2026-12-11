@@ -73,23 +73,29 @@ jobs:
         # DebugImageInfo.c) written against the pinned Mu-Silicium commit; see the
         # header of apply.sh before moving the pin.
 
-      - name: Vendor firmware (hotdogb is not in Device-Binaries)
+      - name: Vendor firmware (Binaries/hotdogb)
         env:
           BINARIES_URL: ${{ vars.HOTDOGB_BINARIES_URL }}
         run: |
           d=Mu-Silicium/Binaries/hotdogb
+          src=devices/hotdogb/uefi/firmware/hotdogb
           # Project-Silicium/Device-Binaries carries 80-odd devices and hotdogb is not
-          # one of them, so the submodule cannot supply the vendor DXE drivers this
-          # board needs (UFSDxe, PILDxe, HALIOMMUDxe, ...). They are the phone's own
-          # firmware: keep them out of the repository and hand the job a tarball of
-          # Binaries/hotdogb instead.
+          # one of them, so the Binaries submodule can never supply the vendor DXE
+          # drivers this board needs (UFSDxe, PILDxe, HALIOMMUDxe, ...). They ride
+          # along with the device package instead: the phone's own firmware, 12 MB.
           if [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ]; then
             echo "vendor firmware already in place: $(du -sh "$d" | cut -f1)"
+            exit 0
+          fi
+          if [ -d "$src" ] && [ -n "$(ls -A "$src" 2>/dev/null)" ]; then
+            mkdir -p Mu-Silicium/Binaries
+            cp -a "$src" Mu-Silicium/Binaries/
+            echo "vendor firmware from the device package: $(du -sh "$d" | cut -f1)"
             ls "$d"
             exit 0
           fi
           if [ -z "$BINARIES_URL" ]; then
-            echo "::error::no hotdogb firmware: Device-Binaries has no hotdogb directory. Put a tarball of Binaries/hotdogb (12 MB: QcomPkg, MdeModulePkg, RawFiles, manifest.json) somewhere reachable and set the repository variable HOTDOGB_BINARIES_URL to it; the tarball must unpack Binaries/hotdogb/... at its top level."
+            echo "::error::no hotdogb firmware: neither the submodule nor devices/hotdogb/uefi/firmware/hotdogb has it."
             exit 1
           fi
           mkdir -p Mu-Silicium/Binaries
