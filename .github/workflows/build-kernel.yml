@@ -59,8 +59,10 @@ jobs:
 
       - name: Install build tools
         run: |
-          # gawk, LLVM (host tools), Python 3.12 and xz, per scripts/setup-macos.sh
-          cd hakios && ./scripts/setup-macos.sh --install || brew install gawk xz python@3.12
+          # gawk, LLVM (host tools), Python 3.12 and xz, per scripts/setup-macos.sh;
+          # stage1.sh builds mig/tcsh/unifdef from source, which needs autotools
+          brew install autoconf automake libtool gawk xz python@3.12
+          cd hakios && ./scripts/setup-macos.sh --install || true
           xcrun --sdk iphoneos --show-sdk-path
           xcrun --find clang
 
@@ -105,6 +107,16 @@ jobs:
               off += 24 + sz + (-sz % 16)
           print('payload OK:', ', '.join(names))
           PY
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-logs-macos
+          path: |
+            xnu-12377-hakios-deps/*.log
+            xnu-12377-hakios/BUILD/**/*.log
+          if-no-files-found: ignore
 
       - name: Upload kernel binary (cctools-linked, phone-ready)
         uses: actions/upload-artifact@v4
@@ -214,6 +226,16 @@ jobs:
               off += 24 + sz + (-sz % 16)
           print('payload OK:', ', '.join(names))
           PY
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-logs-linux
+          path: |
+            xnu-12377-hakios-deps/*.log
+            xnu-12377-hakios/BUILD/**/*.log
+          if-no-files-found: ignore
 
       - name: Upload kernel binary
         uses: actions/upload-artifact@v4
