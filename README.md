@@ -1,10 +1,10 @@
 # hackios-hotdogb
 
-把 [HakiOS](https://github.com/HeliumStudio-Dev/hackios-xnu-kernel)（XNU 内核 + 未修改的 iOS 16.5 用户空间，跑在内存里、不写闪存）移植到 **OnePlus 7T（hotdogb，SM8150-AC）**。
+把 [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel)（XNU 内核 + 未修改的 iOS 16.5 用户空间，跑在内存里、不写闪存）移植到 **OnePlus 7T（hotdogb，SM8150-AC）**。
 
 本仓库只放**移植层**：设备包、设备配置、从本机固件生成内存图的工具、以及内核侧的驱动补丁。HakiOS 本体（XNU 源码、loader、userland 构建）不在这里复制。
 
-> 参照物是 HakiOS 的 `raphael-bringup` 分支（Redmi K20 Pro = SM8150），不是 `ios-guacamole`（那是另一套自写 shim，不走 UEFI 链）。
+> 上游默认分支是 `common`（Darwin 26/27 + Arcturus），板级包走 `tools/boards.py`。参照物是 `raphael`（Redmi K20 Pro = SM8150）。老一代 `main` 分支的 `xnuloader/` 不用。
 
 ## 当前状态
 
@@ -14,10 +14,13 @@
 | 从本机 `xbl.img` 解出 UEFI 平台配置 `uefiplat.cfg` | 完成，[tools/cfg-to-memmap.py](tools/cfg-to-memmap.py) 已能生成内存图 |
 | 从本机 `xbl.img` 提取 DXE 驱动 | 完成，79 个 `.efi/.inf/.depex` + 44 个 RawFiles，`DXE.inc` 的 41 个引用零缺失 |
 | `hotdogbPkg`（UEFI 设备包） | 完整，MemoryMapLib 由本机配置生成；`RAW.inc` 已按本机 44 个 RawFiles 重写 |
-| UEFI 编译 | **通过**，`SILICIUM_UEFI.fd` 3.0 MB / 138 个 FFS / 48 个 PE 全过校验，出 `Mu-hotdogb.img`（1.3 MB） |
-| XNU loader 平台描述 | 未做（`platform_hotdogb`，参数可从 raphael 直接沿用） |
+| UEFI 编译 | **通过**，`SILICIUM_UEFI.fd` 3.0 MB，DEBUG 138 个 FFS |
+| DXE 内存图 | **换成 Project Aloha 的 hotdogb 表**：DXE 堆挪到 `0xC0000000` + 2 GB，和 SEC 的 PrePi 堆分家 |
+| 启动链 | **通过**：header v2 / page 4096 / dtb 独立成段，ABL 收下镜像并交出控制权 |
+| 板级包 | **完成**，`arch/arm64/boot/dts/hotdogb/`，`boards.py doctor` 前三步全绿 |
+| XNU loader | 已编出并塞进 payload；DXE 仍卡在驱动加载（见下） |
 | 触摸驱动 | 未做（Synaptics S3706A over I2C，raphael 是 Goodix over SPI） |
-| 真机启动 | 未做 |
+| 真机启动 | 部分：UEFI 上屏、报 DXE 断言；loader 还没跑到 |
 
 关键一步是 DXE 固件卷的压缩方式：XBL 里那段 `EFI_SECTION_GUID_DEFINED` 的 GUID `1D301FE9-BE79-4353-91C2-D23BC959AE0C` 是 **gzip**，不是 EDK2 的 LZMA，所以按 LZMA 一直解不开。换成 gzip 之后 9.67 MB 的固件卷、79 个驱动全部出来，**不用借小米 cepheus 的驱动集**。
 
@@ -39,13 +42,25 @@
 
 ```
 devices/hotdogb/
-  device.conf                地址与启动参数（每个值都标了出处）
+  device.conf                 地址与启动参数（每个值都标了出处）
   uefi/
-    files/Platforms/OnePlus/hotdogbPkg/    Mu-Silicium 设备包
-      Library/MemoryMapLib/MemoryMapLib.c  由本机 uefiplat.cfg 生成
-    files/Resources/Configs/hotdogb.toml   FD 基址与 boot.img 格式
+    apply.sh                  固定 Mu-Silicium 提交、递归子模块、覆盖设备包、解码 dtb、重生成 RAW.inc
+    board/device-tree.dtb.b64 本机设备树（gzip+base64，102,711 B 原文）
+    files/Platforms/OnePlus/hotdogbPkg/
+      hotdogb.dsc             含 PcdDebugPropertyMask 0x02、SMBIOS 身份、1080x2400
+      Library/MemoryMapLib/MemoryMapLib.c   Aloha 的 hotdogb 内存图
+      Include/RAW.inc         按本机 44 个 RawFiles 生成
+    files/Silicon/Silicium/SiliciumPkg/
+      Sec/Sec.c               解压 FV 前后各打一行 PrePi 堆余量
+      Library/BootManagerLib/XnuLoader.c/.h
+    files/Mu_Basecore/MdeModulePkg/Core/Dxe/Misc/DebugImageInfo.c   跳过 4 MB 调试表
 tools/
   cfg-to-memmap.py            uefiplat.cfg → MemoryMapLib.c
+  extract-hotdogb-uefi.py     xbl.img → Binaries/hotdogb（DXE + RawFiles）
+  extract-dtb.py              stock boot.img → device-tree.dtb
+  gen-raw-inc.py              按 Binaries 实际文件重写 RAW.inc
+  pack-bootimg.py             FD → boot.img（v2 / 4096 / dtb 声明）
+.github/workflows/build-uefi.yml   ubuntu-24.04 上的 DEBUG+RELEASE 构建
 docs/
   ANALYSIS.md                 硬件对照与取证过程
 ```
@@ -83,11 +98,15 @@ cd Mu-Silicium && python3 build_uefi.py -d hotdogb -r DEBUG
 
 另外 `Mu_Basecore` 有 6 个嵌套子模块，漏了会在 `MdePkg.dec(33)` 报 `MipiSysTLib/mipisyst` 不存在。
 
-## 关于 dtbo 和清数据
+## 关于 dtbo（结论修正过两次）
 
-**不用刷空 dtbo，也不用清数据。** `fastboot boot` 全程不碰 `dtbo` 分区：ABL 只按 boot header 把 kernel / ramdisk 摆进 RAM，BootShim 再把 UEFI FD 拷到 `0x9FC00000`。`hotdogb.toml` 里的 `append_dtb = true` 只是把一份 DTB 挂在 kernel 后面让 ABL 安心，UEFI 自己不看它（硬件信息来自运行时生成的 ACPI 表）。
+一开始写的是「`fastboot boot` 不写 dtbo 分区，所以不用管它」。前半句对，后半句**错**：ABL 在交出控制权前会读 `dtbo` 做机型/overlay 匹配，内容不对就原地不动——`fastboot boot` 照样打印 `OKAY`，但机器停在 fastboot，不重启也不上屏。这就是「卡 fb」。
 
-反过来，清空 `dtbo` 在 hotdogb 上有风险：它是独立分区、ABL 启动时会校验，清零容易把机器踢回 fastboot/`900e`。要恢复还得多刷一次原厂镜像。
+实测把 `dtbo` 分区**清空**（清零，不是刷别家机型的 overlay）之后，同一个镜像立刻被启动、UEFI 上屏。所以：
+
+- 分区内容不会被写（`fastboot boot` 只走 RAM），不用备份来备份去
+- 但**内容会影响启动**：必须是这台机器自己的 overlay，或者空的，不能是别的机型的
+- 原厂 `dtbo.img` 留着，随时能刷回去；清空后想恢复就是 `fastboot flash dtbo dtbo.img`
 
 ## 数据来源与边界
 
@@ -96,3 +115,43 @@ cd Mu-Silicium && python3 build_uefi.py -d hotdogb -r DEBUG
 - 内存图：本机 `xbl.img` 里 `uefiplat.cfg` 的 `[MemoryMap]` 与 `[RegisterMap]`，由工具转成 C 表。
 - **不含任何 Apple 文件**（内核、用户空间、镜像都由使用者用 iOS IPSW 自行构建）。
 - **不含任何厂商固件**（GPU/WiFi/音频/调制解调器固件从使用者自己的手机里拉）。
+
+## 启动链的两个硬要求
+
+上游 `arch/arm64/boot/mkboot.py` 默认 `header v1`、`PAGE = 2048`，并且把 dtb **追加在 gzip 流后面、header 里 `dtb_size` 写 0**。这三条在 hotdogb 上都会掉回 fastboot：
+
+| 项 | 上游默认 | 本机需要 |
+|---|---|---|
+| header | v1 | **v2**（ABL 只认 v2 里声明的 dtb） |
+| page | 2048 | **4096** |
+| dtb | 追加、不声明 | **独立页对齐段 + `dtb_size` / `dtb_addr`** |
+
+板级包里写明，打包工具照着做：
+
+```
+uefi {
+    fd-base = <0x9FC00000>;
+    fd-size = <0x300000>;
+    header-version = <2>;
+    page-size = <4096>;
+};
+
+loader {
+    fb-base = <0x9c000000>;   // MemoryMapLib 的 Display Reserved，与 raphael 相同
+};
+```
+
+`tools/pack-bootimg.py` 是同一件事的独立实现（CI 用），产物与改过的 `mkboot.py` 一致：1,290,240 B，`header_size=1660`、`dtb_size=102711`、`dtb_addr=0x11F00000`。
+
+## DXE 卡在哪
+
+换过内存图之后仍然报：
+
+```
+AllocatePoolPages: failed to allocate pages
+Driver <guid> was discovered but not loaded!!
+ASSERT_EFI_ERROR (Status = Not Found)
+```
+
+已经做的两件事：`PcdDebugPropertyMask = 0x02`（断言只打印，不 `CpuDeadLoop`）、`DebugImageInfo.c` 跳过 4 MB 对齐的 `EFI_SYSTEM_TABLE_POINTER`。下一步是把 Project Aloha 的 `PatchedBinaries/` 与 `DeviceTreeBlob/` 搬过来对照——他们那份 Qcom 二进制是跑得起来的。
+
