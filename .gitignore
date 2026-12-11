@@ -12,6 +12,10 @@ firmware/
 # Mu-Silicium 树（由 uefi/apply.sh 现场 clone）
 Mu-Silicium/
 
+# 例外：设备树是板级数据而不是构建产物，但它以 gzip+base64 的文本形式进仓库
+# （devices/hotdogb/uefi/board/device-tree.dtb.b64），apply.sh 会解码成
+# Resources/DTBs/hotdogb.dtb 给 mkboot/pack-bootimg 用。CI 没有固件可抽。
+
 # HakiOS 本体（按 README 叠加，不复制进来）
 xnu/ xnu-src/ xnu-deps/ userland/ sysimage/ prebuilt/
 

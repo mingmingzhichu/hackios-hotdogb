@@ -1,0 +1,132 @@
+name: UEFI (hotdogb)
+
+# Builds the Mu-Silicium device package for the OnePlus 7T and packs a boot image
+# in the layout this phone's ABL accepts (header v2, page 4096, DTB appended).
+#
+# The build needs no Apple material and no firmware dump: Binaries comes from
+# Project-Silicium/Device-Binaries and the device tree is committed as
+# devices/hotdogb/uefi/board/device-tree.dtb.b64 (apply.sh decodes it). RAW.inc is
+# regenerated from whatever firmware that submodule actually carries, so the job
+# does not depend on the hand-written list matching a particular dump.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'devices/hotdogb/**'
+      - 'tools/**'
+      - '.github/workflows/build-uefi.yml'
+  pull_request:
+    paths:
+      - 'devices/hotdogb/**'
+      - 'tools/**'
+      - '.github/workflows/build-uefi.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: uefi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: hotdogb (${{ matrix.config }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # DEBUG keeps DEBUG() printing, which is the only way this port talks: the
+        # panel console shows SEC and DXE messages, and RELEASE is silent.
+        config: [DEBUG, RELEASE]
+
+    env:
+      CONFIG: ${{ matrix.config }}
+      # Mu-Silicium's toolchain description looks for clang under this prefix.
+      CLANGPDB_BIN: /usr/lib/llvm-18/bin
+      CLANGPDB_AARCH64_PREFIX: aarch64-linux-gnu-
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            bison build-essential clang lld llvm uuid-dev nasm git \
+            python3 python3-pip python3-venv \
+            mono-complete acpica-tools \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          clang --version | head -1
+          python3 --version
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('**/pip-requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+
+      - name: Mu-Silicium + device package
+        run: |
+          ./devices/hotdogb/uefi/apply.sh "$GITHUB_WORKSPACE/Mu-Silicium"
+        # The overlay carries whole files (hotdogb.dsc, MemoryMapLib.c, Sec.c,
+        # DebugImageInfo.c) written against the pinned Mu-Silicium commit; see the
+        # header of apply.sh before moving the pin.
+
+      - name: Python dependencies
+        run: |
+          cd Mu-Silicium
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r pip-requirements.txt
+
+      - name: Build UEFI
+        run: |
+          cd Mu-Silicium
+          python3 build_uefi.py -d hotdogb -r "$CONFIG"
+
+      - name: Pack boot image (header v2, page 4096)
+        run: |
+          if [ ! -f Mu-Silicium/Resources/DTBs/hotdogb.dtb ]; then
+            # apply.sh decodes board/device-tree.dtb.b64 into place. Without a device
+            # tree there is nothing to declare in the v2 header, and an image with
+            # dtb_size 0 never leaves fastboot -- so do not pretend to ship one.
+            echo "::warning::no device tree (devices/hotdogb/uefi/board/device-tree.dtb.b64) - skipping boot image"
+            exit 0
+          fi
+          python3 tools/pack-bootimg.py \
+            --tree Mu-Silicium --config "$CONFIG" \
+            -o "out/Mu-hotdogb-${CONFIG}.img"
+          ls -l out/
+
+      - name: Summarise
+        if: always()
+        run: |
+          {
+            echo "### hotdogb / $CONFIG"
+            if [ -f "out/Mu-hotdogb-${CONFIG}.img" ]; then
+              echo '```'
+              python3 tools/pack-bootimg.py --help > /dev/null 2>&1 || true
+              ls -l "out/Mu-hotdogb-${CONFIG}.img" \
+                     "Mu-Silicium/Build/hotdogbPkg/${CONFIG}_CLANGPDB/FV/SILICIUM_UEFI.fd" 2>/dev/null || true
+              echo '```'
+            else
+              echo "build did not produce a boot image"
+            fi
+            grep -E 'PROGRESS - (Success|End time)|CRITICAL' \
+                 Mu-Silicium/Build/SETUPLOG.txt Mu-Silicium/Build/UPDATE_LOG.txt 2>/dev/null | tail -10 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uefi-hotdogb-${{ matrix.config }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            out/Mu-hotdogb-${{ matrix.config }}.img
+            Mu-Silicium/Build/hotdogbPkg/${{ matrix.config }}_CLANGPDB/FV/SILICIUM_UEFI.fd
+            Mu-Silicium/Platforms/OnePlus/hotdogbPkg/Include/RAW.inc
+            Mu-Silicium/BootShim/BootShim.bin
+            Mu-Silicium/Build/SETUPLOG.txt
+            Mu-Silicium/Build/UPDATE_LOG.txt

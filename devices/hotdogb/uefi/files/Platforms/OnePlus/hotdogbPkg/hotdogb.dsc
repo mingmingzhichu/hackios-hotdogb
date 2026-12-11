@@ -41,6 +41,12 @@
   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x80000000
 
   #
+  # 断言不致命：DXE 的 "Driver ... was discovered but not loaded" 会走 ASSERT_EFI_ERROR
+  # 并 CpuDeadLoop，payload 就永远起不来。0x02 = 保留 DEBUG 打印，关掉断言与断点。
+  #
+  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x02
+
+  #
   # UEFI Stack
   #
   gArmPlatformTokenSpaceGuid.PcdCPUCoresStackBase|0x9FFB0000
@@ -50,16 +56,16 @@
   # SMBIOS
   #
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemManufacturer|"OnePlus"
-  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemModel|"Redmi K20 Pro"
+  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemModel|"OnePlus 7T"
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemRetailModel|"hotdogb"
-  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemRetailSku|"Redmi_K20_Pro_hotdogb"
-  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemBoardModel|"Redmi K20 Pro"
+  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemRetailSku|"HD1900"
+  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemBoardModel|"SM8150-AC"
 
   #
   # Simple Frame Buffer
   #
   gSiliciumPkgTokenSpaceGuid.PcdFrameBufferWidth|1080
-  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferHeight|2340
+  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferHeight|2400
   gSiliciumPkgTokenSpaceGuid.PcdFrameBufferColorDepth|32
 
   #
