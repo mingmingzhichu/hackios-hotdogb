@@ -267,10 +267,10 @@ PET_NEW = '''	uint64_t deadline;
 		}
 
 		/*
-		 * Then one gate at a time, each followed by ICC_HPPIR1: the priority mask, then the group
-		 * (IGRPMODR0's bit is what makes an interrupt Group 1 Non-secure -- IGROUPR0 1 with the
-		 * modifier 0 is Group 1 *Secure*, which a non-secure kernel is never handed), then that
-		 * group's bit in IGROUPR0, the priority, and the enable.
+		 * Then one gate at a time, each followed by ICC_HPPIR1: the priority mask, then this
+		 * frame's group bits (which are RAZ/WI to a non-secure access while GICD_CTLR.DS is 0,
+		 * so the readback says whether it can be set from here at all), then the priority and
+		 * the enable.
 		 */
 		__builtin_arm_wsr64("ICC_PMR_EL1", 0xff);
 		__builtin_arm_isb(0xf);
@@ -303,7 +303,7 @@ PET_NEW = '''	uint64_t deadline;
 		__builtin_arm_isb(0xf);
 		hakios_gic_probe[49] = __builtin_arm_rsr64("DAIF");
 		hakios_gic_probe[50] = __builtin_arm_rsr64("ISR_EL1");
-		kprintf("hakios probe: after DAIFClr #7: DAIF %llx ISR %llx, irqs taken %llu\n",
+		kprintf("hakios probe: after DAIFClr #7: DAIF %llx ISR %llx, irqs taken %llu\\n",
 		    hakios_gic_probe[49], hakios_gic_probe[50], hakios_gic_probe[8]);
 	}
 '''
