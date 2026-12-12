@@ -34,19 +34,25 @@ PROBE = '''/*
  * [32] GICR_IGROUPR0, [33] GICR_IGRPMODR0, [25] PPI 27's and 28's priorities (a byte each)
  * [34] how many log lines the kernel wrote, [35] the first eight characters of the last one
  *
- * and once, at the first such line with this kernel's GIC in place, with the timer made to come
- * due at once (2000 counts):
- * [36] CNTV_CTL_EL0 (ISTATUS says it came due), [37] ISR_EL1, [38] ICC_HPPIR1_EL1 right then
- * [39] CNTV_CTL_EL0 reads until it did
- * [40] ISR_EL1 OR-ed over the polls after, [41] ICC_HPPIR1_EL1 at its lowest, [42] at the end
- * [43]/[44] the interrupts taken meanwhile: this driver's, the timer's
- * [45] CNTV_CTL_EL0 before, [46] ISR_EL1 after the deadline was moved away again
+ * and once, at the first such line with this kernel's GIC in place, three interrupts raised on
+ * purpose -- the timer's own, then two no timer can be blamed for:
+ *  a) the timer made due at once: [36] CNTV_CTL_EL0 (ISTATUS says it came due), [37] ISR_EL1 and
+ *     [38] ICC_HPPIR1_EL1 right then, [39] CNTV_CTL_EL0 reads it took, [40] ISR_EL1 OR-ed over
+ *     the polls after, [41] ICC_HPPIR1_EL1 at its lowest over them
+ *  b) SGI 0, made Group 1 and enabled and then pending by writing the frame: [42] ISR_EL1,
+ *     [43] ICC_HPPIR1_EL1, with [47] GICR_ISENABLER0 read back afterwards
+ *  c) PPI 27, pending by writing the frame -- no timer involved at all: [44] ISR_EL1,
+ *     [45] ICC_HPPIR1_EL1, [46] GICR_ISPENDR0 read back, [48] ISR_EL1 once both are cleared
+ * [49]/[50] the interrupts taken over all of it (this driver's, the timer's), [51] GICR_ICFGR1
+ * (PPI 27's level-or-edge, 0 level), [52] CNTV_CTL_EL0 as it was before any of this.
  *
- * [37] with bit 8 set and [41] 27 is a controller that raises the line and an interface that holds
- * the interrupt -- the core it does not reach. [37] 0 with [41] 1023 is one that never raises it,
- * and then [22] (pending?) and [16] (a running priority) say where it stops.
+ * A boot where a) leaves ISR_EL1's bit 8 clear and ICC_HPPIR1 at 1023, but b) or c) sets them, has
+ * a working controller, a working core path and a timer whose PPI 27 never reaches this frame --
+ * the timer's line, or its number, not the kernel's interrupt handling. One where none of the
+ * three is seen has the line to the core shut (routing by a higher EL, or the frame not this
+ * core's), and the registers above say which.
  */
-uint64_t hakios_gic_probe[48] = { 0x48414b494f534731ull };
+uint64_t hakios_gic_probe[64] = { 0x48414b494f534731ull };
 
 '''
 
@@ -242,40 +248,78 @@ LOG_NEW = '''	bool locked;
 		extern uint64_t hakios_gic_probe[];
 
 		if (hakios_gic_probe[36] == 0 && hakios_gic_probe[31] != 0) {
-		uint64_t ctl0 = __builtin_arm_rsr64("CNTV_CTL_EL0");
-		uint64_t ctl = 0, isr = 0, hpp, low = 0xffffffffu;
-		int i;
+			uint64_t gicr = hakios_gic_probe[31];
+			uint64_t ctl0 = __builtin_arm_rsr64("CNTV_CTL_EL0");
+			uint64_t ctl = 0, isr = 0, hpp, low = 0xffffffffu;
+			int i;
 
-		__builtin_arm_wsr64("CNTV_CTL_EL0", 1);          /* enabled, the interrupt not masked */
-		__builtin_arm_wsr64("CNTV_TVAL_EL0", 2000);
-		__builtin_arm_isb(0xf);
-		for (i = 0; i < 200000; i++) {
-			ctl = __builtin_arm_rsr64("CNTV_CTL_EL0");
-			if ((ctl & 4) != 0) {
-				break;
+			/*
+			 * (a) the timer's own interrupt, made due at once. Whether the core is masked does
+			 * not matter here: a level-triggered interrupt is pending to the core the moment it
+			 * is raised, and ISR_EL1 says so whatever DAIF holds.
+			 */
+			__builtin_arm_wsr64("CNTV_CTL_EL0", 1);          /* enabled, not masked */
+			__builtin_arm_wsr64("CNTV_TVAL_EL0", 2000);
+			__builtin_arm_isb(0xf);
+			for (i = 0; i < 200000; i++) {
+				ctl = __builtin_arm_rsr64("CNTV_CTL_EL0");
+				if ((ctl & 4) != 0) {
+					break;
+				}
 			}
-		}
-		hakios_gic_probe[36] = ctl;
-		hakios_gic_probe[37] = __builtin_arm_rsr64("ISR_EL1");
-		hakios_gic_probe[38] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-		hakios_gic_probe[39] = (uint64_t)i;
-		for (i = 0; i < 4000; i++) {
-			isr |= __builtin_arm_rsr64("ISR_EL1");
-			hpp = __builtin_arm_rsr64("ICC_HPPIR1_EL1") & 0xffffff;
-			if (hpp < low) {
-				low = hpp;
+			hakios_gic_probe[36] = ctl;
+			hakios_gic_probe[37] = __builtin_arm_rsr64("ISR_EL1");
+			hakios_gic_probe[38] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+			hakios_gic_probe[39] = (uint64_t)i;
+			for (i = 0; i < 4000; i++) {
+				isr |= __builtin_arm_rsr64("ISR_EL1");
+				hpp = __builtin_arm_rsr64("ICC_HPPIR1_EL1") & 0xffffff;
+				if (hpp < low) {
+					low = hpp;
+				}
 			}
-		}
-		hakios_gic_probe[40] = isr;
-		hakios_gic_probe[41] = low;
-		hakios_gic_probe[42] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-		hakios_gic_probe[43] = hakios_gic_probe[8];
-		hakios_gic_probe[44] = hakios_gic_probe[9];
-		__builtin_arm_wsr64("CNTV_TVAL_EL0", 0x7fffffffu);   /* nothing due for a while */
-		__builtin_arm_wsr64("CNTV_CTL_EL0", ctl0 & 1);
-		__builtin_arm_isb(0xf);
-		hakios_gic_probe[45] = ctl0;
-		hakios_gic_probe[46] = __builtin_arm_rsr64("ISR_EL1");
+			hakios_gic_probe[40] = isr;
+			hakios_gic_probe[41] = low;
+
+			/*
+			 * (b) an interrupt no timer can be blamed for: SGI 0, made this frame's and Group 1
+			 * and enabled, then pending by writing the frame itself. If this one is not seen
+			 * either, the line from the controller to this core is what is shut.
+			 */
+			*(volatile uint32_t *)(gicr + 0x10080) |= 1u;     /* GICR_IGROUPR0, bit 0 */
+			*(volatile uint32_t *)(gicr + 0x10100) |= 1u;     /* GICR_ISENABLER0, bit 0 */
+			__builtin_arm_dsb(0xf);
+			*(volatile uint32_t *)(gicr + 0x10200) = 1u;      /* GICR_ISPENDR0, bit 0 */
+			__builtin_arm_dsb(0xf);
+			__builtin_arm_isb(0xf);
+			hakios_gic_probe[42] = __builtin_arm_rsr64("ISR_EL1");
+			hakios_gic_probe[43] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+			*(volatile uint32_t *)(gicr + 0x10280) = 1u;      /* GICR_ICPENDR0, bit 0 */
+
+			/*
+			 * (c) PPI 27 pending by writing the frame: the same interrupt number the timer uses,
+			 * with no timer in the way. Seen here and not in (a) is the timer's line; not seen
+			 * here either is the frame or the core's path.
+			 */
+			*(volatile uint32_t *)(gicr + 0x10200) = 1u << 27;   /* GICR_ISPENDR0, bit 27 */
+			__builtin_arm_dsb(0xf);
+			__builtin_arm_isb(0xf);
+			hakios_gic_probe[44] = __builtin_arm_rsr64("ISR_EL1");
+			hakios_gic_probe[45] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+			hakios_gic_probe[46] = *(volatile uint32_t *)(gicr + 0x10200);
+			*(volatile uint32_t *)(gicr + 0x10280) = 1u << 27;   /* GICR_ICPENDR0, bit 27 */
+			__builtin_arm_dsb(0xf);
+			__builtin_arm_isb(0xf);
+			hakios_gic_probe[47] = *(volatile uint32_t *)(gicr + 0x10100);
+			hakios_gic_probe[48] = __builtin_arm_rsr64("ISR_EL1");
+			hakios_gic_probe[49] = hakios_gic_probe[8];
+			hakios_gic_probe[50] = hakios_gic_probe[9];
+			hakios_gic_probe[51] = *(volatile uint32_t *)(gicr + 0x0c04);   /* GICR_ICFGR1 */
+			hakios_gic_probe[52] = ctl0;
+
+			__builtin_arm_wsr64("CNTV_TVAL_EL0", 0x7fffffffu);   /* nothing due for a while */
+			__builtin_arm_wsr64("CNTV_CTL_EL0", ctl0 & 1);
+			__builtin_arm_isb(0xf);
 		}
 	}
 
@@ -313,11 +357,11 @@ def main():
         (VTIMER, VTIMER_NEW, 'the virtual timer PPI'),
         (GRPMOD_OLD, GRPMOD_NEW, 'the group modifier write'),
         (ENABLE_OLD, ENABLE_NEW, 'the enable after the priority'),
-    ], done='hakios_gic_probe[48]')
+    ], done='hakios_gic_probe[64]')
     patch(lr, [
         (LOG, LOG_NEW, "loader_log_line()'s DAIF read"),
     ], done='hakios_gic_probe[34]')
-    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[48]')
+    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[64]')
 
 
 main()
