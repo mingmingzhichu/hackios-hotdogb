@@ -54,7 +54,7 @@ PROBE = '''/*
  * [48] ISR_EL1 once cleared, [49]/[50] the interrupts taken over all of it (this driver's, the
  * timer's), [51] GICR_ICFGR1 (PPI 27 level-or-edge), [52] CNTV_CTL_EL0 as it was before.
  */
-uint64_t hakios_gic_probe[64] = { 0x48414b494f534731ull };
+uint64_t hakios_gic_probe[80] = { 0x48414b494f534731ull };
 
 '''
 
@@ -333,6 +333,30 @@ LOG_NEW = '''	bool locked;
 			}
 			hakios_gic_probe[49] = hakios_gic_probe[8];
 			hakios_gic_probe[50] = hakios_gic_probe[9];
+			/*
+			 * Late in the boot, with the core listening, an interrupt no hardware line is
+			 * involved in: SGI 0, made pending by writing this frame. If the core takes it
+			 * ([65] above [64]), then the line from the controller to the core and the
+			 * exception path both work late, and only the timer's own PPI never arrives.
+			 */
+			if ((hakios_gic_probe[12] & 0x80) == 0 && hakios_gic_probe[53] >= 20 && hakios_gic_probe[63] == 0) {
+				int j;
+
+				hakios_gic_probe[63] = 1;
+				hakios_gic_probe[64] = hakios_gic_probe[8];
+				*(volatile uint32_t *)(gicr + 0x10080) |= 1u;     /* GICR_IGROUPR0, bit 0 */
+				*(volatile uint32_t *)(gicr + 0x10100) |= 1u;     /* GICR_ISENABLER0, bit 0 */
+				__builtin_arm_dsb(0xf);
+				*(volatile uint32_t *)(gicr + 0x10200) = 1u;      /* GICR_ISPENDR0, bit 0 */
+				__builtin_arm_dsb(0xf);
+				__builtin_arm_isb(0xf);
+				for (j = 0; j < 200000 && hakios_gic_probe[8] == hakios_gic_probe[64]; j++) {
+					/* wait for the core to take it */
+				}
+				hakios_gic_probe[65] = hakios_gic_probe[8];
+				hakios_gic_probe[66] = __builtin_arm_rsr64("ISR_EL1");
+				hakios_gic_probe[67] = (uint64_t)j;
+			}
 			hakios_gic_probe[52] = ctl0;
 		}
 	}
@@ -371,11 +395,11 @@ def main():
         (VTIMER, VTIMER_NEW, 'the virtual timer PPI'),
         (GRPMOD_OLD, GRPMOD_NEW, 'the group modifier write'),
         (ENABLE_OLD, ENABLE_NEW, 'the enable after the priority'),
-    ], done='hakios_gic_probe[64]')
+    ], done='hakios_gic_probe[80]')
     patch(lr, [
         (LOG, LOG_NEW, "loader_log_line()'s DAIF read"),
     ], done='hakios_gic_probe[34]')
-    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[64]')
+    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[80]')
 
 
 main()
