@@ -167,3 +167,34 @@ jobs:
         with:
           name: hotdogb-loader
           path: hakios/arch/arm64/boot/loader.efi
+
+      - name: Build the injection libraries (libhakios / libhakios-sb for 24B119)
+        id: inj
+        continue-on-error: true
+        working-directory: hakios
+        run: |
+          # The libraries the kernel inserts into user processes (sysctl kern.exec_inject):
+          # libhakios.dylib (backboardd: EDR server, framebuffer swaps), libhakios-sb.dylib
+          # (SpringBoard: activation state, no setup assistant, snapshot format, status bar),
+          # and the rest of darwin/userland/inj26.sh. Built for arm64 with chained fixups and
+          # the header's CPU subtype named arm64e afterwards (env.sh does both; there is no
+          # PAC in arm64 code for pacstrip to rewrite). Xcode's iOS SDK stands in for theos':
+          # the hooks address runtime classes by name, not by SDK version.
+          brew install ldid openssl@3
+          export DARWIN_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          export LDID="$(command -v ldid)"
+          export BUILD=24B119
+          export OBJ="$GITHUB_WORKSPACE/inj-obj"
+          export HAKIOS_BOARD=hotdogb
+          mkdir -p "$OBJ"
+          bash darwin/userland/inj26.sh || echo "::warning::inj26.sh failed (partial dylibs uploaded)"
+          ls -la "$OBJ"/*.dylib 2>/dev/null || true
+          echo "dir=$OBJ" >> "$GITHUB_OUTPUT"
+
+      - name: Upload injection libraries
+        if: steps.inj.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-inject-libs
+          path: inj-obj/*.dylib
+          if-no-files-found: ignore
