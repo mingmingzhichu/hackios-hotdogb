@@ -238,8 +238,10 @@ LOG_NEW = '''	bool locked;
 	 * never ran: init's printf does not come through loader_log_line() at all -- only the
 	 * kernel's own kprintf does (21 lines, the last of them an exception report).
 	 */
-	if (hakios_gic_probe[36] == 0 && gicr != 0) {
+	{
 		extern uint64_t hakios_gic_probe[];
+
+		if (hakios_gic_probe[36] == 0 && hakios_gic_probe[31] != 0) {
 		uint64_t ctl0 = __builtin_arm_rsr64("CNTV_CTL_EL0");
 		uint64_t ctl = 0, isr = 0, hpp, low = 0xffffffffu;
 		int i;
@@ -274,6 +276,7 @@ LOG_NEW = '''	bool locked;
 		__builtin_arm_isb(0xf);
 		hakios_gic_probe[45] = ctl0;
 		hakios_gic_probe[46] = __builtin_arm_rsr64("ISR_EL1");
+		}
 	}
 
 	daif = __builtin_arm_rsr64("DAIF");
