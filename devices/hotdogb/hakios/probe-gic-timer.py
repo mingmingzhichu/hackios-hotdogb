@@ -50,19 +50,25 @@ PROBE = '''/*
  * [16] DAIF, [17] ISR_EL1, [18] CNTV_CTL_EL0 -- at the first heartbeat, in a thread call
  * [19] GICD_CTLR, [20] GICR_WAKER, [21] GICR_ISPENDR0, [22] ICC_HPPIR1_EL1, [25] ICC_CTLR_EL1,
  *      [26] GICR_ISENABLER0 -- the same moment, from the controller's side
- * [23] DAIF, [24] ISR_EL1 -- right after this build cleared IRQ/FIQ on this core
+ * [23] DAIF, [24] ISR_EL1 -- unused since the attempt below replaced the partial clear
  * [27] GICD_CTLR before the driver enabled group 1, [28] GICD_TYPER
  * [29] GICD_CTLR after it
  * [30] the distributor's kernel address, [31] this processor's redistributor frame's
  * [32] GICR_ISACTIVER0 -- the interrupts the controller believes are still being handled
  * [33] CNTVCT_EL0 at that heartbeat
+ * [34] ICC_PMR_EL1, [38] ICC_RPR_EL1, [39] ICC_HPPIR0_EL1, [40] ICC_IGRPEN0_EL1
+ * [35] GICR_IGROUPR0, [36] GICR_IGRPMODR0, [37] PPI 27's and 28's priorities (byte each)
+ * [41] ICC_IAR1_EL1: what the interface hands over when asked (1023: nothing)
+ * [42] GICR_ISPENDR0 and [43] GICR_IGROUPR0 after the group/priority/enable rewrite
+ * [44] ICC_HPPIR1_EL1 after PMR 0xff and that rewrite
+ * [45] DAIF, [46] ISR_EL1 after DAIFClr #7
  *
- * What a boot with [8] 0 then means: [24] 1 (and [8] moving) is a core that was not listening;
- * [24] 0 with [21] set is a controller that has the interrupt pending and does not raise the
- * line; [21] clear with [18] set is a timer whose PPI does not reach the controller; and [32]
- * with bit 27 set is one that was taken and never ended, which the GIC will not raise again.
+ * A boot with [8] 0 and [21] bit 27 set has the timer pending in its own redistributor and
+ * enabled, so [22]/[44] (ICC_HPPIR1) and [41] (ICC_IAR1) say whether the CPU interface is
+ * willing to hand it over, and [34]/[38]/[35]/[37] say which of its gates -- the priority mask,
+ * a running priority, the group, the interrupt's priority -- is holding it back.
  */
-uint64_t hakios_gic_probe[40] = { 0x48414b494f534731ull };
+uint64_t hakios_gic_probe[48] = { 0x48414b494f534731ull };
 
 '''
 
@@ -167,22 +173,30 @@ PET_NEW = '''	uint64_t deadline;
 	hv_wdt_feed();
 	{
 		/*
-		 * hakios: the same question from both sides, at the first heartbeat, and then this core
-		 * listens. A boot whose timer has fired (CNTV_CTL's ISTATUS) with no interrupt taken is
-		 * one of two things: a controller that is not raising the line, or a core that is not
-		 * hearing it. GICD_CTLR, GICR_WAKER, GICR_ISPENDR0 and ICC_HPPIR1 answer the first;
-		 * DAIF and ISR_EL1 before and after clearing IRQ/FIQ answer the second. This is the one
-		 * place in a boot that can find out and try it.
+		 * hakios: the question from both sides, at the first heartbeat, and then two attempts to make
+		 * the timer's interrupt arrive. The last run left the timer armed and fired (CNTV_CTL's
+		 * ISTATUS), PPI 27 pending and enabled in this processor's redistributor, GICD_CTLR 0x12
+		 * (group 1 NS, affinity routing), ICC_IGRPEN1 1 and PMR 0xf0 -- and yet ICC_HPPIR1 said 1023,
+		 * "nothing pending", and no interrupt was ever taken. So what holds it back is one of the
+		 * gates the CPU interface applies: the running priority, the priority mask, the interrupt's
+		 * own priority, or its group. This records all of them, takes the interrupt if the interface
+		 * is willing to hand it over (and ends it at once), then opens the two gates a kernel may
+		 * open -- PMR, and the frame's group/priority/enable -- and looks again.
 		 */
 		extern uint64_t hakios_gic_probe[];
 		uint64_t daif = __builtin_arm_rsr64("DAIF");
 		uint64_t gicd = hakios_gic_probe[30], gicr = hakios_gic_probe[31];
+		uint64_t iar;
 
 		hakios_gic_probe[16] = daif;
 		hakios_gic_probe[17] = __builtin_arm_rsr64("ISR_EL1");
 		hakios_gic_probe[18] = __builtin_arm_rsr64("CNTV_CTL_EL0");
 		hakios_gic_probe[22] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
 		hakios_gic_probe[25] = __builtin_arm_rsr64("ICC_CTLR_EL1");
+		hakios_gic_probe[34] = __builtin_arm_rsr64("ICC_PMR_EL1");
+		hakios_gic_probe[38] = __builtin_arm_rsr64("ICC_RPR_EL1");
+		hakios_gic_probe[39] = __builtin_arm_rsr64("ICC_HPPIR0_EL1");
+		hakios_gic_probe[40] = __builtin_arm_rsr64("ICC_IGRPEN0_EL1");
 		if (gicd != 0) {
 			hakios_gic_probe[19] = *(volatile uint32_t *)(gicd + 0x0000);        /* GICD_CTLR */
 		}
@@ -191,6 +205,10 @@ PET_NEW = '''	uint64_t deadline;
 			hakios_gic_probe[21] = *(volatile uint32_t *)(gicr + 0x10200);       /* GICR_ISPENDR0 */
 			hakios_gic_probe[26] = *(volatile uint32_t *)(gicr + 0x10100);       /* GICR_ISENABLER0 */
 			hakios_gic_probe[32] = *(volatile uint32_t *)(gicr + 0x10380);       /* GICR_ISACTIVER0 */
+			hakios_gic_probe[35] = *(volatile uint32_t *)(gicr + 0x10080);       /* GICR_IGROUPR0 */
+			hakios_gic_probe[36] = *(volatile uint32_t *)(gicr + 0x10d00);       /* GICR_IGRPMODR0 */
+			hakios_gic_probe[37] = *(volatile uint8_t *)(gicr + 0x10400 + 27) |
+			    ((uint64_t)*(volatile uint8_t *)(gicr + 0x10400 + 28) << 8);    /* their priorities */
 		}
 		hakios_gic_probe[33] = __builtin_arm_rsr64("CNTVCT_EL0");
 		kprintf("hakios probe: beat %llu DAIF %llx ISR %llx CTL %llx GICD_CTLR %x WAKER %x "
@@ -199,12 +217,44 @@ PET_NEW = '''	uint64_t deadline;
 		    (uint32_t)hakios_gic_probe[19], (uint32_t)hakios_gic_probe[20], (uint32_t)hakios_gic_probe[21],
 		    (uint32_t)hakios_gic_probe[26], (uint32_t)hakios_gic_probe[32],
 		    hakios_gic_probe[22], hakios_gic_probe[25], hakios_gic_probe[33]);
-		__builtin_arm_wsr("DAIFClr", DAIFSC_IRQF | DAIFSC_FIQF);
-		__builtin_arm_isb(0xf);   /* ISB SY */
-		hakios_gic_probe[23] = __builtin_arm_rsr64("DAIF");
-		hakios_gic_probe[24] = __builtin_arm_rsr64("ISR_EL1");
-		kprintf("hakios probe: after DAIFClr: DAIF %llx ISR %llx\\n",
-		    hakios_gic_probe[23], hakios_gic_probe[24]);
+		kprintf("hakios probe: PMR %llx RPR %llx HPPIR1 %llx HPPIR0 %llx IGRPEN0 %llx "
+		    "GROUPR0 %x GRPMODR0 %x prio27/28 %llx\\n",
+		    hakios_gic_probe[34], hakios_gic_probe[38], hakios_gic_probe[22], hakios_gic_probe[39],
+		    hakios_gic_probe[40], (uint32_t)hakios_gic_probe[35], (uint32_t)hakios_gic_probe[36],
+		    hakios_gic_probe[37]);
+
+		/* is the interface willing to hand it over at all? (and end it at once if it is) */
+		iar = __builtin_arm_rsr64("ICC_IAR1_EL1");
+		hakios_gic_probe[41] = iar;
+		if ((iar & 0xffffff) < 1020) {
+			__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
+			__builtin_arm_isb(0xf);   /* ISB SY */
+		}
+
+		/* the two gates a kernel may open: the mask, and what this frame has for PPI 27 */
+		__builtin_arm_wsr64("ICC_PMR_EL1", 0xff);
+		if (gicr != 0) {
+			*(volatile uint32_t *)(gicr + 0x10080) |= (1u << 27);               /* group 1 */
+			*(volatile uint32_t *)(gicr + 0x10d00) &= ~(1u << 27);
+			*(volatile uint8_t *)(gicr + 0x10400 + 27) = 0xa0;                  /* priority */
+			*(volatile uint32_t *)(gicr + 0x10100) = (1u << 27);                 /* enabled */
+			__builtin_arm_dsb(0xf);   /* DSB SY */
+			hakios_gic_probe[42] = *(volatile uint32_t *)(gicr + 0x10200);
+			hakios_gic_probe[43] = *(volatile uint32_t *)(gicr + 0x10080);
+		}
+		__builtin_arm_isb(0xf);
+		hakios_gic_probe[44] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+		kprintf("hakios probe: IAR1 %llx; after PMR 0xff + group/prio/enable: PEND_0 %x "
+		    "GROUPR0 %x HPPIR1 %llx\\n",
+		    hakios_gic_probe[41], (uint32_t)hakios_gic_probe[42], (uint32_t)hakios_gic_probe[43],
+		    hakios_gic_probe[44]);
+
+		__builtin_arm_wsr("DAIFClr", 7);        /* D, A and IRQ, as this kernel's own enabling does */
+		__builtin_arm_isb(0xf);
+		hakios_gic_probe[45] = __builtin_arm_rsr64("DAIF");
+		hakios_gic_probe[46] = __builtin_arm_rsr64("ISR_EL1");
+		kprintf("hakios probe: after DAIFClr #7: DAIF %llx ISR %llx, irqs taken %llu\\n",
+		    hakios_gic_probe[45], hakios_gic_probe[46], hakios_gic_probe[8]);
 	}
 '''
 
@@ -237,12 +287,12 @@ def main():
         (DIST, DIST_NEW, 'the distributor block'),
         (INSTALL, INSTALL_NEW, 'ml_install_interrupt_handler()'),
         (VTIMER, VTIMER_NEW, 'the virtual timer PPI'),
-    ], done='hakios_gic_probe[40]')
+    ], done='hakios_gic_probe[48]')
     patch(lr, [
         (LOG, LOG_NEW, 'loader_log_line()\'s DAIF read'),
         (PET, PET_NEW, 'hv_wdt_pet()\'s first line'),
     ], done='hakios_gic_probe[23]')
-    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[40]')
+    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[48]')
 
 
 main()
