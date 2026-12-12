@@ -6,18 +6,24 @@ A boot of the real system image stops at the first thing that waits for the cloc
 delayed thread call, every ten seconds) does not move either. Everything that does not wait
 works: a busy loop of gettimeofday runs its twelve seconds to the millisecond.
 
-The first version of this probe answered half of it: with the counters in place, a boot that hung
-showed 0 interrupts taken and 0 of them the timer's, while the CPU interface read back exactly as
-this driver wrote it (ICC_SRE 1, ICC_IGRPEN1 1, ICC_PMR 0xf0, GICR_ISENABLER0 bit 27 set). So the
-GIC is configured and silent: either the timer never asks for an interrupt (it is disabled, or
-nothing arms it), or it does and the interrupt is not delivered.
+What the probe has answered so far, over two runs:
 
-Which of those needs the timer's registers read late -- at the moment the kernel stops answering,
-which is the moment nobody can print anything. So they are read twice into the same array: once
-when the driver comes up, and once after every line of the log (init's "sleeping 200 ms" is the
-last one written before the wait) and at the first heartbeat. Like the counters, they sit in one
-exported array with a magic word, for the loader's "oem peek" afterwards: the kernel's image is
-loaded at a known physical address, so its file offset in the built kernel is its address there.
+  - the GIC is configured exactly as this driver wrote it (ICC_SRE 1, ICC_CTLR 0x8440,
+    ICC_PMR 0xf0, ICC_IGRPEN1 1, GICR_ISENABLER0 bit 27 set, group 1), and
+  - not one interrupt is taken in the whole boot (0, and 0 of them the timer's), while
+  - the virtual timer is enabled and armed: CNTV_CTL_EL0 is 1 and CNTV_TVAL_EL0 counts down a
+    deadline that was due a couple of milliseconds later.
+
+So the timer asks and nobody answers it. That leaves the core's own mask (DAIF) and the
+controller's line (ISR_EL1): an interrupt pending there while the core listens is one the
+kernel's vectors are not taking; one not pending is one the GIC is not raising.
+
+The values are kept in one exported array with a magic word, and read afterwards by the loader's
+"oem peek": the kernel's image is loaded at a known physical address, so its file offset in the
+built kernel is its address there. And because a hang cannot print what a working boot would
+need, the first heartbeat -- a thread call at the end of the early boot, where a kernel's
+interrupts are on -- records DAIF, and clears it if it is masked: the one place in a boot that
+can find out whether the core was simply not listening, and try it.
 
 usage: probe-gic-timer.py <tree with arch/arm64/kernel/gic_v3_irq.c and loader_return.c>
 """
@@ -33,14 +39,15 @@ PROBE = '''/*
  *  [8] every interrupt taken by this driver, [9] ... of them, the virtual timer's (PPI 27)
  * [10] the last interrupt identifier taken
  * [11] CNTV_CTL_EL0 when the driver came up
- * [12] CNTV_CTL_EL0, [13] CNTV_CVAL_EL0, [14] CNTV_TVAL_EL0, [15] CNTVCT_EL0  -- at the last line
- *      of the log and at the first heartbeat: the timer as the kernel's own core had it, a moment
- *      before it stopped answering
+ * [12] DAIF, [13] ISR_EL1, [14] CNTV_CTL_EL0, [15] CNTV_TVAL_EL0 -- at the last line of the log,
+ *      which for this boot is init's "sleeping 200 ms": the core a moment before it stops answering
+ * [16] DAIF, [17] ISR_EL1, [18] CNTV_CTL_EL0 -- at the first heartbeat, in a thread call, where a
+ *      kernel's interrupts are on
+ * [19] 1 if they were masked at that heartbeat and this build cleared them
  *
- * A boot whose [9] stays 0 and whose [12] is 0 has a timer that is not even enabled; one whose
- * [12] is 1 and [13] is due has a timer that asks and is not heard.
+ * A boot whose [9] stays 0 with [14] 1 and [15] due has a timer that asks and is not heard.
  */
-uint64_t hakios_gic_probe[16] = { 0x48414b494f534731ull };
+uint64_t hakios_gic_probe[20] = { 0x48414b494f534731ull };
 
 '''
 
@@ -93,12 +100,12 @@ LOG = '''	bool locked;
 LOG_NEW = '''	bool locked;
 
 	{
-		/* hakios: the timer as this core has it, kept for the loader's "oem peek" (see gic_v3_irq.c) */
+		/* hakios: the core as it is at this line, kept for the loader's "oem peek" (see gic_v3_irq.c) */
 		extern uint64_t hakios_gic_probe[];
-		hakios_gic_probe[12] = __builtin_arm_rsr64("CNTV_CTL_EL0");
-		hakios_gic_probe[13] = __builtin_arm_rsr64("CNTV_CVAL_EL0");
-		hakios_gic_probe[14] = __builtin_arm_rsr64("CNTV_TVAL_EL0");
-		hakios_gic_probe[15] = __builtin_arm_rsr64("CNTVCT_EL0");
+		hakios_gic_probe[12] = __builtin_arm_rsr64("DAIF");
+		hakios_gic_probe[13] = __builtin_arm_rsr64("ISR_EL1");
+		hakios_gic_probe[14] = __builtin_arm_rsr64("CNTV_CTL_EL0");
+		hakios_gic_probe[15] = __builtin_arm_rsr64("CNTV_TVAL_EL0");
 	}
 
 	daif = __builtin_arm_rsr64("DAIF");
@@ -113,19 +120,29 @@ PET_NEW = '''	uint64_t deadline;
 
 	hv_wdt_feed();
 	{
-		/* hakios: the same four reads at the first heartbeat, when no line of the log may come */
+		/*
+		 * hakios: this is a thread call at the end of the early boot, where a kernel's interrupts
+		 * are on. If they are not on here, the timer that has been asking (CNTV_CTL 1, a deadline a
+		 * moment away, no interrupt ever taken) has been asking a core that does not listen -- so
+		 * say so, and listen: this is the one place in a boot that can find that out and try it.
+		 */
 		extern uint64_t hakios_gic_probe[];
-		hakios_gic_probe[12] = __builtin_arm_rsr64("CNTV_CTL_EL0");
-		hakios_gic_probe[13] = __builtin_arm_rsr64("CNTV_CVAL_EL0");
-		hakios_gic_probe[14] = __builtin_arm_rsr64("CNTV_TVAL_EL0");
-		hakios_gic_probe[15] = __builtin_arm_rsr64("CNTVCT_EL0");
+		uint64_t daif = __builtin_arm_rsr64("DAIF");
+
+		hakios_gic_probe[16] = daif;
+		hakios_gic_probe[17] = __builtin_arm_rsr64("ISR_EL1");
+		hakios_gic_probe[18] = __builtin_arm_rsr64("CNTV_CTL_EL0");
+		if ((daif & (DAIFSC_IRQF | DAIFSC_FIQF)) != 0) {
+			__builtin_arm_wsr("DAIFClr", DAIFSC_IRQF | DAIFSC_FIQF);
+			hakios_gic_probe[19] = 1;
+		}
 	}
 '''
 
 
-def patch(path, pairs):
+def patch(path, pairs, done):
     text = open(path, encoding='utf-8', newline='').read()
-    if 'hakios_gic_probe' in text and path.endswith('gic_v3_irq.c'):
+    if done in text:
         print(f'{path}: already probed')
         return
     for old, new, what in pairs:
@@ -149,12 +166,12 @@ def main():
          '\t\tgic_active_iar[cpu] = iar | GIC_IAR_TAKEN;\n\n' + COUNTER, 'the acknowledgement line'),
         (TIMER_OLD, TIMER_NEW, 'the virtual timer branch'),
         (INSTALL, REGS + INSTALL, 'ml_install_interrupt_handler()'),
-    ])
+    ], done='hakios_gic_probe[20]')
     patch(lr, [
         (LOG, LOG_NEW, 'loader_log_line()\'s DAIF read'),
         (PET, PET_NEW, 'hv_wdt_pet()\'s first line'),
-    ])
-    print('probe-gic-timer: counters, CPU interface and timer registers are in hakios_gic_probe[16]')
+    ], done='hakios_gic_probe[19]')
+    print('probe-gic-timer: counters, CPU interface and timer are in hakios_gic_probe[20]')
 
 
 main()
