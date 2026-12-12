@@ -144,15 +144,19 @@ VTIMER_NEW = '''	/*
 
 ''' + VTIMER
 
-# The group.  GICv3 gives an interrupt's group as two bits, and IGROUPR0 alone does not say
-# "non-secure": IGROUPR0 1 with IGRPMODR0 0 is Group 1 *Secure*, which a non-secure kernel is
-# never handed -- the timer stays pending in the redistributor for ever, ICC_HPPIR1 says 1023
-# and the core is never signalled.  The modifier's bit is what makes it Group 1 Non-secure.
-GRPMOD_OLD = '''	gic_write32(gicr + GICR_IGRPMODR0, gic_read32(gicr + GICR_IGRPMODR0) & ~mine);
+# The group is a 2-bit field (IGRPMODR0, IGROUPR0): 0/1 is Non-secure Group 1, and that is what
+# the driver asks for.  With GICD_CTLR.DS == 0 both registers are RAZ/WI to Non-secure accesses,
+# so a non-secure kernel cannot set or even read the group of a PPI at all -- the 0 the probe
+# reads back says only that, not which group the interrupt is in.
+GRPMOD_OLD = '''	/* Virtual timer PPI (and those): Group 1 (IRQ), default priority, enabled */
+	gic_write32(gicr + GICR_IGROUPR0, gic_read32(gicr + GICR_IGROUPR0) | mine);
+	gic_write32(gicr + GICR_IGRPMODR0, gic_read32(gicr + GICR_IGRPMODR0) & ~mine);
 '''
 
-GRPMOD_NEW = '''	/* hakios: the modifier sets it, the group bit alone would leave it secure (see above) */
-	gic_write32(gicr + GICR_IGRPMODR0, gic_read32(gicr + GICR_IGRPMODR0) | mine);
+GRPMOD_NEW = '''	/* Virtual timer PPI (and those): Group 1 (IRQ), default priority, enabled */
+	gic_write32(gicr + GICR_IGROUPR0, gic_read32(gicr + GICR_IGROUPR0) | mine);
+	gic_write32(gicr + GICR_IGRPMODR0, gic_read32(gicr + GICR_IGRPMODR0) & ~mine);
+	__builtin_arm_dsb(0xf);   /* hakios: the group takes effect before the enable below */
 '''
 
 # A redistributor finishes a change of group or priority asynchronously: GICR_CTLR.RWP says so,
