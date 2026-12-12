@@ -68,7 +68,7 @@ jobs:
 
       - name: Mu-Silicium + device package
         run: |
-          ./devices/hotdogb/uefi/apply.sh "$GITHUB_WORKSPACE/Mu-Silicium"
+          bash ./devices/hotdogb/uefi/apply.sh "$GITHUB_WORKSPACE/Mu-Silicium"
         # The overlay carries whole files (hotdogb.dsc, MemoryMapLib.c, Sec.c,
         # DebugImageInfo.c) written against the pinned Mu-Silicium commit; see the
         # header of apply.sh before moving the pin.
