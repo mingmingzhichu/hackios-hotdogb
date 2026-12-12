@@ -29,3 +29,4 @@ xnu/ xnu-src/ xnu-deps/ userland/ sysimage/ prebuilt/
 .vscode/
 *.tmp
 .tmp-*
+__pycache__/
