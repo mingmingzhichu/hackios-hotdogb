@@ -73,6 +73,18 @@ fi
 # RAW.inc lists the FREEFORM files the FDF ships. Which ones exist is decided by
 # the Binaries submodule, and upstream's firmware set is not the dump from this
 # phone, so regenerate instead of trusting a hand-written list.
+# The vendor firmware this board needs is not in that submodule: hotdogb is not one
+# of Project-Silicium/Device-Binaries' 80-odd devices, so Binaries/hotdogb only
+# exists once the device package's own copy of the phone's firmware is put there.
+# That happens in a step of its own ("Vendor firmware"), after this script: with
+# the directory missing there is nothing to list yet, and the job that copies it
+# runs gen-raw-inc.py afterwards. So this is not an error here.
+if [ -d "$DEST/Binaries/hotdogb/RawFiles" ]; then
+  say "regenerating RAW.inc from Binaries/hotdogb/RawFiles"
+  python3 "$ROOT/tools/gen-raw-inc.py" "$DEST"
+else
+  say "no Binaries/hotdogb/RawFiles yet: RAW.inc left as the overlay has it (run tools/gen-raw-inc.py once the vendor firmware is in place)"
+fi
 # The BootShim the port starts from. Mu-Silicium ships one built for its own memory map and without a
 # kernel header, and either is enough to keep this phone in fastboot: ABL reads the UEFI's load address
 # and size out of that header, and they have to be this phone's. Built here so the numbers come from the
@@ -91,8 +103,5 @@ if (at, size) != (0x9FC00000, 0x300000):
     raise SystemExit("apply: BootShim.bin puts the UEFI at %#x, %#x bytes" % (at, size))
 print("apply: BootShim.bin %d bytes, UEFI at %#x, %#x bytes" % (len(b), at, size))
 PY
-
-say "regenerating RAW.inc from Binaries/hotdogb/RawFiles"
-python3 "$ROOT/tools/gen-raw-inc.py" "$DEST"
 
 say "ready: $DEST (Mu-Silicium $MU_SHA)"

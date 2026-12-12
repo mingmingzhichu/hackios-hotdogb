@@ -104,6 +104,14 @@ jobs:
           echo "vendor firmware: $(du -sh "$d" | cut -f1)"
           ls "$d"
 
+      - name: Regenerate RAW.inc from the vendor firmware
+        run: |
+          # apply.sh leaves RAW.inc as the overlay has it, because the vendor firmware
+          # only reaches Mu-Silicium in the step above ("Binaries/hotdogb" is not in
+          # Project-Silicium/Device-Binaries). The FDF's list of FREEFORM files is here.
+          python3 tools/gen-raw-inc.py Mu-Silicium
+          test -s Mu-Silicium/Platforms/OnePlus/hotdogbPkg/Include/RAW.inc
+
       - name: Python dependencies
         run: |
           cd Mu-Silicium
