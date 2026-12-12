@@ -70,7 +70,7 @@ def main():
         old = f'(gicr + {TIMER} = {prio};'
         if old not in text:
             continue
-        new = old + NL + '    (gicr + ' + TIMER_ALT + f' = {prio};'
+        new = old + NL + '    *(volatile uint8_t *)' + '(gicr + ' + TIMER_ALT + f' = {prio};'
         wrote += text.count(old)
         text = text.replace(old, new)
     if wrote < 2:
