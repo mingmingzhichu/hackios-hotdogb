@@ -60,6 +60,8 @@ uint64_t hakios_gic_probe[64] = { 0x48414b494f534731ull };
 
 COUNTER = '''		hakios_gic_probe[8]++;                  /* hakios: every interrupt this driver takes */
 		hakios_gic_probe[10] = intid;
+		hakios_gic_probe[59] = __builtin_arm_rsr64("CNTVCT_EL0");   /* when, and at which line */
+		hakios_gic_probe[60] = hakios_gic_probe[53];
 
 '''
 
