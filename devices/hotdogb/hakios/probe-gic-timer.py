@@ -58,11 +58,7 @@ PROBE = '''/*
  * [33] CNTVCT_EL0 at that heartbeat
  * [34] ICC_PMR_EL1, [38] ICC_RPR_EL1, [39] ICC_HPPIR0_EL1, [40] ICC_IGRPEN0_EL1
  * [35] GICR_IGROUPR0, [36] GICR_IGRPMODR0, [37] PPI 27's and 28's priorities (byte each)
- * [41] ICC_IAR1_EL1: what the interface hands over when asked (1023: nothing)
- * [42] GICR_ISPENDR0 and [43] GICR_IGROUPR0 after the group/priority/enable rewrite
- * [44] ICC_HPPIR1_EL1 after PMR 0xff, [47] after IGRPMODR0's bit 27 (group 1 non-secure),
- *      [48] after the group/priority/enable rewrite; [45]/[46] are IGRPMODR0/IGROUPR0 read back
- * [49] DAIF, [50] ISR_EL1 after DAIFClr #7
+ * [41] to [55] are unused: this probe only reads, it writes nothing at that point
  *
  * A boot with [8] 0 and [21] bit 27 set has the timer pending in its own redistributor and
  * enabled, so [22]/[44] (ICC_HPPIR1) and [41] (ICC_IAR1) say whether the CPU interface is
@@ -208,20 +204,18 @@ PET_NEW = '''	uint64_t deadline;
 	hv_wdt_feed();
 	{
 		/*
-		 * hakios: the question from both sides, at the first heartbeat, and then two attempts to make
-		 * the timer's interrupt arrive. The last run left the timer armed and fired (CNTV_CTL's
-		 * ISTATUS), PPI 27 pending and enabled in this processor's redistributor, GICD_CTLR 0x12
-		 * (group 1 NS, affinity routing), ICC_IGRPEN1 1 and PMR 0xf0 -- and yet ICC_HPPIR1 said 1023,
-		 * "nothing pending", and no interrupt was ever taken. So what holds it back is one of the
-		 * gates the CPU interface applies: the running priority, the priority mask, the interrupt's
-		 * own priority, or its group. This records all of them, takes the interrupt if the interface
-		 * is willing to hand it over (and ends it at once), then opens the two gates a kernel may
-		 * open -- PMR, and the frame's group/priority/enable -- and looks again.
+		 * hakios: the question from both sides, at the first heartbeat, and nothing else -- no
+		 * write of any kind here. The earlier build both read the interrupt and then tried to
+		 * open every gate (ICC_IAR1/EOI, PMR, the frame's group, DAIF), and the boot died at this
+		 * point without a single line of log, so this one only looks: the core (DAIF, ISR_EL1),
+		 * the timer (CNTV_CTL), and the controller from the distributor, the redistributor and
+		 * the CPU interface -- including the running priority and the priority of PPI 27 itself,
+		 * which are what a pending, enabled, group-1 interrupt is held back by when ICC_HPPIR1
+		 * reports nothing.
 		 */
 		extern uint64_t hakios_gic_probe[];
 		uint64_t daif = __builtin_arm_rsr64("DAIF");
 		uint64_t gicd = hakios_gic_probe[30], gicr = hakios_gic_probe[31];
-		uint64_t iar;
 
 		hakios_gic_probe[16] = daif;
 		hakios_gic_probe[17] = __builtin_arm_rsr64("ISR_EL1");
@@ -258,53 +252,6 @@ PET_NEW = '''	uint64_t deadline;
 		    hakios_gic_probe[40], (uint32_t)hakios_gic_probe[35], (uint32_t)hakios_gic_probe[36],
 		    hakios_gic_probe[37]);
 
-		/* is the interface willing to hand it over at all? (and end it at once if it is) */
-		iar = __builtin_arm_rsr64("ICC_IAR1_EL1");
-		hakios_gic_probe[41] = iar;
-		if ((iar & 0xffffff) < 1020) {
-			__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
-			__builtin_arm_isb(0xf);   /* ISB SY */
-		}
-
-		/*
-		 * Then one gate at a time, each followed by ICC_HPPIR1: the priority mask, then this
-		 * frame's group bits (which are RAZ/WI to a non-secure access while GICD_CTLR.DS is 0,
-		 * so the readback says whether it can be set from here at all), then the priority and
-		 * the enable.
-		 */
-		__builtin_arm_wsr64("ICC_PMR_EL1", 0xff);
-		__builtin_arm_isb(0xf);
-		hakios_gic_probe[44] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-
-		if (gicr != 0) {
-			*(volatile uint32_t *)(gicr + 0x10d00) |= (1u << 27);               /* group 1 NS */
-			__builtin_arm_dsb(0xf);   /* DSB SY */
-			hakios_gic_probe[45] = *(volatile uint32_t *)(gicr + 0x10d00);
-			hakios_gic_probe[46] = *(volatile uint32_t *)(gicr + 0x10080);
-			__builtin_arm_isb(0xf);
-			hakios_gic_probe[47] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-
-			*(volatile uint32_t *)(gicr + 0x10080) |= (1u << 27);               /* group 1 */
-			*(volatile uint8_t *)(gicr + 0x10400 + 27) = 0xa0;                  /* priority */
-			*(volatile uint32_t *)(gicr + 0x10100) = (1u << 27);                 /* enabled */
-			__builtin_arm_dsb(0xf);
-			hakios_gic_probe[42] = *(volatile uint32_t *)(gicr + 0x10200);
-			hakios_gic_probe[43] = *(volatile uint32_t *)(gicr + 0x10080);
-			__builtin_arm_isb(0xf);
-			hakios_gic_probe[48] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-		}
-		kprintf("hakios probe: IAR1 %llx; HPPIR1 after PMR %llx, after group NS %llx (GRPMODR0 %x "
-		    "GROUPR0 %x), after enable/prio %llx (PEND_0 %x GROUPR0 %x)\\n",
-		    hakios_gic_probe[41], hakios_gic_probe[44], hakios_gic_probe[47],
-		    (uint32_t)hakios_gic_probe[45], (uint32_t)hakios_gic_probe[46], hakios_gic_probe[48],
-		    (uint32_t)hakios_gic_probe[42], (uint32_t)hakios_gic_probe[43]);
-
-		__builtin_arm_wsr("DAIFClr", 7);        /* D, A and IRQ, as this kernel's own enabling does */
-		__builtin_arm_isb(0xf);
-		hakios_gic_probe[49] = __builtin_arm_rsr64("DAIF");
-		hakios_gic_probe[50] = __builtin_arm_rsr64("ISR_EL1");
-		kprintf("hakios probe: after DAIFClr #7: DAIF %llx ISR %llx, irqs taken %llu\\n",
-		    hakios_gic_probe[49], hakios_gic_probe[50], hakios_gic_probe[8]);
 	}
 '''
 
