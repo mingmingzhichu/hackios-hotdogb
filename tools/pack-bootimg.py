@@ -81,6 +81,11 @@ def build(kernel, dtb, path, cmdline=b"", name=b"hotdogb"):
     header += struct.pack("<IQ", len(dtb), BASE + DTB_OFF)  # v2: dtb_size + dtb_addr
 
     blob = pad(header) + pad(kernel) + pad(ramdisk) + pad(dtb)
+    # The output's directory is the writer's to make: the platform workflow asks for
+    # out/Mu-hotdogb-DEBUG.img in a workspace where nothing has made out/ yet.
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent)
     with open(path, "wb") as f:
         f.write(blob)
     return len(blob)

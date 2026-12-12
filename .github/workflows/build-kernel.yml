@@ -59,15 +59,17 @@ jobs:
       - name: Patch the checkpoint return (BootArgs is not set yet at cp30)
         run: python3 port/devices/hotdogb/hakios/fix-loader-return.py hakios/arch/arm64/kernel/loader_return.c
 
-      - name: Keep the boot's interrupt state for "oem peek" (a timed sleep never wakes)
+      - name: Keep the boot's interrupt and timer state for "oem peek" (a timed sleep never wakes)
         run: |
           # The real system image's boot stops at init's first wait for the clock, and the
           # kernel's ten-second heartbeat stops with it, while a busy loop runs its seconds
-          # to the millisecond: either the timer's interrupt never arrives or the GIC this
-          # driver configured is not the CPU interface the kernel has. The counters and the
-          # ICC_*/GICR values go into one exported array (hakios_gic_probe) that the loader
-          # reads back after a hang; a diagnostic only, it changes nothing the kernel does.
-          python3 port/devices/hotdogb/hakios/probe-gic-timer.py hakios/arch/arm64/kernel/gic_v3_irq.c
+          # to the millisecond. A first probe showed the GIC configured exactly as the driver
+          # wrote it and 0 interrupts taken: either the timer never asks or it asks and is not
+          # heard. So the counters, the CPU interface's numbers and the timer's own registers
+          # (at the last line of the log, which is the moment before the wait) go into one
+          # exported array (hakios_gic_probe) that the loader reads back after a hang. A
+          # diagnostic only: it changes nothing the kernel does.
+          python3 port/devices/hotdogb/hakios/probe-gic-timer.py hakios
 
       - name: Install build tools
         run: |
