@@ -23,14 +23,14 @@ printed. The array is what "oem peek" reads out of RAM afterwards, so it survive
   [73] GICR_IGRPMODR0 before | after << 32     state's register, not this kernel's)
   [74] ICC_CTLR_EL1 | ICC_SRE_EL1 << 32
   [75] ICC_PMR_EL1 | ICC_IGRPEN1_EL1 << 32
-  [76] GICD_CTLR after setting DS (bit 6)      (unchanged DS says a secure state holds it)
-  [77] how many reads the RWP wait took (200000 = it never settled)
   [78] CNTPCT_EL0                 [79] CNTP_CTL_EL0
 
-Each step is bounded, and each writes its number before the next one starts, so a boot that
-stops anywhere in here still says how far it got: [76] set with [78] zero is the timer read
-being an undefined instruction, and [77] 200000 with [76] zero is a distributor that never
-finished the write.
+Each number is written before the next line runs, so a boot that stops inside here still says
+how far it got: [78] zero is CNTPCT_EL0 being an undefined instruction from this EL1.
+
+It no longer writes GICD_CTLR's DS: a non-secure write to it left RWP set and this driver
+spinning, and the boot stopped at "board: hotdogb" with nothing of the block in the log. What
+the DS bit reads back as is still recorded, and GICD_CTLR is not written here at all now.
 
 If DS can be set, the IGROUPR0 write after it puts every PPI and SGI in Group 1 for this
 non-secure kernel, which is the fix and not only the measurement.
@@ -58,8 +58,6 @@ BLOCK = '''
 		    ((uint64_t)gic_read32(gicr + GICR_TYPER + 4) << 32);
 		uint32_t grp_before, grp_after, mod_before, mod_after;
 		uint64_t sre, icc, pmr, igrp, vct, pct, pctl;
-		uint32_t after_ds;
-		int spin;
 
 		hakios_gic_probe[68] = ctlr;
 		hakios_gic_probe[69] = gic_read32(gicd_base + 0x0004);      /* GICD_TYPER */
@@ -89,18 +87,6 @@ BLOCK = '''
 		kprintf("hakios gic-env: IGROUPR0 %x->%x IGRPMODR0 %x->%x (a non-secure write to "
 		    "either is RAZ/WI while DS is 0)  ",
 		    grp_before, grp_after, mod_before, mod_after);
-
-		/* DS is bit 6: with a secure state it takes a non-secure write and reads back 0 */
-		gic_write32(gicd_base + GICD_CTLR, gic_read32(gicd_base + GICD_CTLR) | (1u << 6));
-		for (spin = 0; spin < 200000; spin++) {
-			if ((gic_read32(gicd_base + GICD_CTLR) & GICD_CTLR_RWP) == 0) {
-				break;
-			}
-		}
-		after_ds = gic_read32(gicd_base + GICD_CTLR);
-		hakios_gic_probe[76] = after_ds;
-		hakios_gic_probe[77] = (uint64_t)spin;
-		kprintf("hakios gic-env: after DS: GICD_CTLR %x RWP %d reads  ", after_ds, spin);
 
 		pct = __builtin_arm_rsr64("CNTPCT_EL0");
 		hakios_gic_probe[78] = pct;

@@ -71,6 +71,9 @@ jobs:
           # diagnostic only: it changes nothing the kernel does.
           python3 port/devices/hotdogb/hakios/probe-gic-timer.py hakios
 
+      - name: Take the virtual timer's interrupt on the number these trees actually use (PPI 3)
+        run: python3 port/devices/hotdogb/hakios/vtimer-intid.py hakios
+
       - name: Ask the GIC, once, whether a non-secure kernel may group its own PPIs
         run: python3 port/devices/hotdogb/hakios/gic-env.py hakios
 
