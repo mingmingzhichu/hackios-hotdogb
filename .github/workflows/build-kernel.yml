@@ -181,13 +181,41 @@ jobs:
           # PAC in arm64 code for pacstrip to rewrite). Xcode's iOS SDK stands in for theos':
           # the hooks address runtime classes by name, not by SDK version.
           brew install ldid openssl@3
-          export DARWIN_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          # The libraries are built against the iPhoneOS 16.5 SDK and run on 26/27 after
+          # pacstrip (env.sh, Documentation/darwin26-boot.md). Xcode's newer SDK broke
+          # libhakios-sb.dylib's compile, so the 16.5 SDK comes from theos/sdks (sparse,
+          # only that directory).
+          if [ ! -d theos-sdks/iPhoneOS16.5.sdk ]; then
+            git clone --depth 1 --filter=blob:none --sparse \
+              https://github.com/theos/sdks.git theos-sdks
+            git -C theos-sdks sparse-checkout set iPhoneOS16.5.sdk
+          fi
+          export DARWIN_SDK="$PWD/theos-sdks/iPhoneOS16.5.sdk"
+          echo "SDK: $(basename "$DARWIN_SDK") at $(du -sh "$DARWIN_SDK" | cut -f1)"
           export LDID="$(command -v ldid)"
           export BUILD=24B119
           export OBJ="$GITHUB_WORKSPACE/inj-obj"
           export HAKIOS_BOARD=hotdogb
           mkdir -p "$OBJ"
           bash darwin/userland/inj26.sh || echo "::warning::inj26.sh failed (partial dylibs uploaded)"
+          # Fallback: inj26.sh's tail (pac_strip + ldid) stops at its first refusal. Whatever
+          # landed in $OBJ is made usable here: the header's CPU subtype named arm64e
+          # (0x80000002, arm64 code with chained fixups has no PAC for pacstrip to rewrite)
+          # and an ad hoc signature.
+          for f in "$OBJ"/*.dylib; do
+            [ -e "$f" ] || continue
+            python3 - "$f" <<'PY'
+import struct, sys
+f = open(sys.argv[1], 'r+b')
+magic, cputype, cpusub = struct.unpack('<III', f.read(12))
+if magic == 0xfeedfacf and cputype == 0x0100000c and cpusub == 0:
+    f.seek(8)
+    f.write(struct.pack('<I', 0x80000002))
+    print('  cpu subtype -> arm64e:', sys.argv[1])
+f.close()
+PY
+            "$(command -v ldid)" -S "$f" || echo "::warning::ldid -S failed for $f"
+          done
           ls -la "$OBJ"/*.dylib 2>/dev/null || true
           echo "dir=$OBJ" >> "$GITHUB_OUTPUT"
 
