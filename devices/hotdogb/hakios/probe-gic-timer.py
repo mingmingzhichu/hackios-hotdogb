@@ -36,7 +36,7 @@ PROBE = '''/*
  * [17] ICC_HPPIR1_EL1, [18] ICC_HPPIR0_EL1, [19] ICC_IGRPEN0_EL1, [26] ICC_PMR_EL1, [32] ICC_CTLR_EL1
  * [20] GICD_CTLR, [21] GICR_WAKER, [22] GICR_ISPENDR0, [23] GICR_ISENABLER0, [24] GICR_ISACTIVER0,
  * [36] GICR_IGROUPR0, [37] GICR_IGRPMODR0, [25] PPI 27's and 28's priorities (a byte each)
- * [34] how many log lines the kernel wrote, [35] the heartbeat at that line
+ * [34] how many log lines the kernel wrote, [35] the first eight characters of the last one
  *
  * Read together: a pending and enabled PPI 27 ([22]/[23]) that [17] does not report is held back
  * by [16] (a running priority) or by [25] against [26] (its own priority against the mask) --
@@ -203,7 +203,15 @@ LOG_NEW = '''	bool locked;
 			    ((uint64_t)*(volatile uint8_t *)(gicr + 0x10400 + 28) << 8);    /* priorities */
 		}
 		hakios_gic_probe[34]++;
-		hakios_gic_probe[35] = loader_live.heartbeat;
+		/*
+		 * The line itself, eight characters of it: loader_live is declared further down this
+		 * file than this function, so which line it was is kept here instead -- the last line
+		 * the kernel wrote is then read as text out of "oem peek".
+		 */
+		hakios_gic_probe[35] = 0;
+		for (int i = 0; i < 8 && line[i] != 0; i++) {
+			hakios_gic_probe[35] |= (uint64_t)(uint8_t)line[i] << (8 * i);
+		}
 	}
 
 	daif = __builtin_arm_rsr64("DAIF");
