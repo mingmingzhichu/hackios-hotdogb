@@ -197,6 +197,10 @@ LOG_NEW = '''	bool locked;
 		hakios_gic_probe[18] = __builtin_arm_rsr64("ICC_PMR_EL1");
 		hakios_gic_probe[19] = __builtin_arm_rsr64("ICC_CTLR_EL1");
 		hakios_gic_probe[26] = __builtin_arm_rsr64("CNTVCT_EL0");
+		if ((hakios_gic_probe[12] & 0x80) == 0) {     /* hakios: PSTATE.I clear, IRQ listened to */
+			hakios_gic_probe[61]++;
+			hakios_gic_probe[62] = hakios_gic_probe[53] + 1;
+		}
 		if (gicd != 0) {
 			hakios_gic_probe[20] = *(volatile uint32_t *)(gicd + 0x0000);        /* GICD_CTLR */
 		}
