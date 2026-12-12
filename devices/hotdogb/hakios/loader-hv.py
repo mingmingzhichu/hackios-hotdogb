@@ -30,8 +30,34 @@ BLOCK = '''\
  */
 {
 	uint64_t el = READ_SYSREG(CurrentEL) >> 2;
+	uint64_t pct, vct, ctl;
 
 	print("hv: CurrentEL %d\\n", el);
+	print("hv: PFR0 %llx (EL2/EL1/EL0 implemented, GIC field)\\n", READ_SYSREG(ID_AA64PFR0_EL1));
+	print("hv: CNTVCT %llx CNTV_CTL %llx\\n", READ_SYSREG(CNTVCT_EL0), READ_SYSREG(CNTV_CTL_EL0));
+	/*
+	 * The physical timer's own counters and control, from EL1. A hypervisor that hands the
+	 * guest only the virtual timer leaves CNTHCTL_EL2.EL1PCTEN clear, and the read below is
+	 * then an undefined instruction: if this is the last line of the boot's log, the EL1
+	 * physical timer is not this kernel's to use and the timer cannot be moved off the
+	 * virtual one -- which is the one a hypervisor has to inject, and does not.
+	 */
+	pct = READ_SYSREG(CNTPCT_EL0);
+	print("hv: CNTPCT %llx\\n", pct);
+	ctl = READ_SYSREG(CNTP_CTL_EL0);
+	print("hv: CNTP_CTL %llx (ISTATUS %d, IMASK %d, ENABLE %d)\\n",
+	    ctl, (int)((ctl >> 2) & 1), (int)((ctl >> 1) & 1), (int)(ctl & 1));
+	vct = READ_SYSREG(CNTVCT_EL0);
+	/*
+	 * CNTVOFF_EL2 is a hypervisor's alone: the virtual counter it lets EL1 read is the
+	 * physical one minus that offset. Equal counters say the virtual timer is the physical
+	 * one's shadow, no hypervisor between; a difference says one is there and has moved it,
+	 * and the virtual timer's interrupt is then its to deliver -- PPI 27, pending for ever in
+	 * the frame, never signalled, is exactly a delivery it never makes.
+	 */
+	print("hv: CNTVOFF %lld counts (%s)\\n", (long long)(pct - vct),
+	    pct == vct ? "none: no hypervisor offsets the virtual counter" :
+	    "a hypervisor offsets the virtual counter");
 	if (el == 2) {
 		uint64_t hcr = READ_SYSREG(HCR_EL2);
 		uint64_t ich = READ_SYSREG(ICH_HCR_EL2);

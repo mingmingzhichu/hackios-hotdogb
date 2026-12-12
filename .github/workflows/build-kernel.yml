@@ -71,6 +71,9 @@ jobs:
           # diagnostic only: it changes nothing the kernel does.
           python3 port/devices/hotdogb/hakios/probe-gic-timer.py hakios
 
+      - name: Ask the GIC, once, whether a non-secure kernel may group its own PPIs
+        run: python3 port/devices/hotdogb/hakios/gic-env.py hakios
+
       - name: Say which exception level the loader runs at, and clear HCR_EL2's interrupt routing
         run: python3 port/devices/hotdogb/hakios/loader-hv.py hakios
 
