@@ -204,7 +204,7 @@ jobs:
           # and an ad hoc signature.
           for f in "$OBJ"/*.dylib; do
             [ -e "$f" ] || continue
-            python3 port/devices/hotdogb/hakios/fix-dylibs.py "$f"
+            python3 "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/fix-dylibs.py" "$f"
             "$(command -v ldid)" -S "$f" || echo "::warning::ldid -S failed for $f"
           done
           ls -la "$OBJ"/*.dylib 2>/dev/null || true
