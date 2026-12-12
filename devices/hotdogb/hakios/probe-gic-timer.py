@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """Read a boot's interrupts where they are still readable: at its own log lines.
 
-The question this answers: the virtual timer is armed and fires (CNTV_CTL's ISTATUS), PPI 27 is
-pending and enabled in this processor's own redistributor, the distributor and the CPU interface
-read back as the driver wrote them -- and no interrupt is ever taken. Something between the
-redistributor and the core is not letting it through.
+The question this answers: the virtual timer is armed and fires, and no interrupt is ever taken.
+At every log line this keeps the core, the timer, the CPU interface and this processor's
+redistributor; at the line before the wait that stops the boot it also brings the timer due at
+once and watches whether the controller raises it.
 
-Earlier builds sampled at the first heartbeat (hv_wdt_pet(), a STARTUP(EARLY_BOOT) call, before the
-GIC has an address in this kernel) and the boot died there without a line of log. This one only
-samples where the kernel is alive and its GIC is set up: every line the kernel logs, overwriting,
-so what "oem peek" reads afterwards is the state at the last line it got to -- for this boot,
-init's "sleeping 200 ms", a couple of milliseconds before the timer's deadline.
+Group 0's registers must not be touched: with GICD_CTLR.DS == 0 they belong to the secure state,
+and ICC_HPPIR0_EL1 / ICC_IGRPEN0_EL1 read from a non-secure EL1 are undefined instructions --
+reading them killed three builds at their first log line.
 
 usage: probe-gic-timer.py <tree with arch/arm64/kernel/gic_v3_irq.c and loader_return.c>
 """
@@ -29,19 +27,23 @@ PROBE = '''/*
  * [27] GICD_CTLR before the driver enabled group 1, [28] GICD_TYPER, [29] GICD_CTLR after
  * [30] the distributor's kernel address, [31] this processor's redistributor frame's
  *
- * and at the last line of the log -- the last moment the core is known to run:
- * [12] DAIF, [13] ISR_EL1, [14] CNTV_CTL_EL0, [15] CNTV_TVAL_EL0, [33] CNTVCT_EL0
- * [16] ICC_RPR_EL1 -- the running priority: a priority an interrupt is active at, and every
- *      interrupt of a lower one (a greater number) is held back until it is ended
- * [17] ICC_HPPIR1_EL1, [18] ICC_HPPIR0_EL1, [19] ICC_IGRPEN0_EL1, [26] ICC_PMR_EL1, [32] ICC_CTLR_EL1
+ * at the last line of the log -- the last moment the core is known to run:
+ * [12] DAIF, [13] ISR_EL1, [14] CNTV_CTL_EL0, [15] CNTV_TVAL_EL0, [26] CNTVCT_EL0
+ * [16] ICC_RPR_EL1, [17] ICC_HPPIR1_EL1, [18] ICC_PMR_EL1, [19] ICC_CTLR_EL1
  * [20] GICD_CTLR, [21] GICR_WAKER, [22] GICR_ISPENDR0, [23] GICR_ISENABLER0, [24] GICR_ISACTIVER0,
- * [36] GICR_IGROUPR0, [37] GICR_IGRPMODR0, [25] PPI 27's and 28's priorities (a byte each)
+ * [32] GICR_IGROUPR0, [33] GICR_IGRPMODR0, [25] PPI 27's and 28's priorities (a byte each)
  * [34] how many log lines the kernel wrote, [35] the first eight characters of the last one
  *
- * Read together: a pending and enabled PPI 27 ([22]/[23]) that [17] does not report is held back
- * by [16] (a running priority) or by [25] against [26] (its own priority against the mask) --
- * and an [16] of 0 says an interrupt of priority 0 is active, which in this kernel can only be
- * the virtual timer as the sleep path sets it (GIC_PRIORITY_SLEEP_TIMER 0x00) left unended.
+ * and at the line "  sleeping <n> ms", the moment before the wait that stops this boot, with the
+ * timer made to come due at once (2000 counts):
+ * [36] CNTV_CTL_EL0 (ISTATUS says it came due), [37] ISR_EL1, [38] ICC_HPPIR1_EL1 right then
+ * [39] CNTV_CTL_EL0 reads until it did
+ * [40] ISR_EL1 OR-ed over the polls after, [41] ICC_HPPIR1_EL1 at its lowest, [42] at the end
+ * [43]/[44] the interrupts taken since: this driver's, the timer's
+ *
+ * [37] with bit 8 set and [41] 27 is a controller that raises the line and an interface that holds
+ * the interrupt -- the core it does not reach. [37] 0 with [41] 1023 is one that never raises it,
+ * and then [22] (pending?) and [16] (a running priority) say where it stops.
  */
 uint64_t hakios_gic_probe[48] = { 0x48414b494f534731ull };
 
@@ -52,24 +54,16 @@ COUNTER = '''		hakios_gic_probe[8]++;                  /* hakios: every interrup
 
 '''
 
-TIMER = '''			hakios_gic_probe[9]++;          /* hakios: the timer's, and what it was asked for */
-			if (hakios_gic_probe[9] <= 3) {
-				kprintf("hakios: timer interrupt %llu: CNTV_CTL %llx, CNTV_CVAL %llx, now %llx\\n",
-				    hakios_gic_probe[9], __builtin_arm_rsr64("CNTV_CTL_EL0"),
-				    __builtin_arm_rsr64("CNTV_CVAL_EL0"), __builtin_arm_rsr64("CNTVCT_EL0"));
-			}
-'''
-
-HANDLER = '''static void
-gic_irq_handler(__unused void *target, __unused void *refCon, __unused void *nub, __unused int source)
-{'''
-
 TIMER_OLD = '''			getCpuDatap()->cpu_decrementer = -1; /* Large */
 '''
 
 TIMER_NEW = '''			hakios_gic_probe[9]++;          /* hakios: the timer's, and what it was asked for */
 			getCpuDatap()->cpu_decrementer = -1; /* Large */
 '''
+
+HANDLER = '''static void
+gic_irq_handler(__unused void *target, __unused void *refCon, __unused void *nub, __unused int source)
+{'''
 
 # before the distributor is enabled: the redistributor as written, the distributor as found
 DIST = '''	/* Distributor: affinity routing, Group 1 enabled (normally already so) */
@@ -174,6 +168,11 @@ LOG_NEW = '''	bool locked;
 		 * what the last line the kernel wrote saw (see gic_v3_irq.c). This is the only place a
 		 * boot is known to be alive with its GIC set up: the heartbeat is a STARTUP(EARLY_BOOT)
 		 * call, before gic_v3_irq_init() has given this kernel an address for anything.
+		 *
+		 * Group 0's registers (ICC_HPPIR0_EL1, ICC_IGRPEN0_EL1) are not read here or anywhere
+		 * else: with GICD_CTLR.DS == 0 they belong to the secure state, and a non-secure access
+		 * to them is an undefined instruction -- reading them killed three builds at their
+		 * first log line.
 		 */
 		extern uint64_t hakios_gic_probe[];
 		uint64_t gicd = hakios_gic_probe[30], gicr = hakios_gic_probe[31];
@@ -184,11 +183,9 @@ LOG_NEW = '''	bool locked;
 		hakios_gic_probe[15] = __builtin_arm_rsr64("CNTV_TVAL_EL0");
 		hakios_gic_probe[16] = __builtin_arm_rsr64("ICC_RPR_EL1");
 		hakios_gic_probe[17] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-		hakios_gic_probe[18] = __builtin_arm_rsr64("ICC_HPPIR0_EL1");
-		hakios_gic_probe[19] = __builtin_arm_rsr64("ICC_IGRPEN0_EL1");
-		hakios_gic_probe[26] = __builtin_arm_rsr64("ICC_PMR_EL1");
-		hakios_gic_probe[32] = __builtin_arm_rsr64("ICC_CTLR_EL1");
-		hakios_gic_probe[33] = __builtin_arm_rsr64("CNTVCT_EL0");
+		hakios_gic_probe[18] = __builtin_arm_rsr64("ICC_PMR_EL1");
+		hakios_gic_probe[19] = __builtin_arm_rsr64("ICC_CTLR_EL1");
+		hakios_gic_probe[26] = __builtin_arm_rsr64("CNTVCT_EL0");
 		if (gicd != 0) {
 			hakios_gic_probe[20] = *(volatile uint32_t *)(gicd + 0x0000);        /* GICD_CTLR */
 		}
@@ -197,8 +194,8 @@ LOG_NEW = '''	bool locked;
 			hakios_gic_probe[22] = *(volatile uint32_t *)(gicr + 0x10200);       /* GICR_ISPENDR0 */
 			hakios_gic_probe[23] = *(volatile uint32_t *)(gicr + 0x10100);       /* GICR_ISENABLER0 */
 			hakios_gic_probe[24] = *(volatile uint32_t *)(gicr + 0x10380);       /* GICR_ISACTIVER0 */
-			hakios_gic_probe[36] = *(volatile uint32_t *)(gicr + 0x10080);       /* GICR_IGROUPR0 */
-			hakios_gic_probe[37] = *(volatile uint32_t *)(gicr + 0x10d00);       /* GICR_IGRPMODR0 */
+			hakios_gic_probe[32] = *(volatile uint32_t *)(gicr + 0x10080);       /* GICR_IGROUPR0 */
+			hakios_gic_probe[33] = *(volatile uint32_t *)(gicr + 0x10d00);       /* GICR_IGRPMODR0 */
 			hakios_gic_probe[25] = *(volatile uint8_t *)(gicr + 0x10400 + 27) |
 			    ((uint64_t)*(volatile uint8_t *)(gicr + 0x10400 + 28) << 8);    /* priorities */
 		}
@@ -212,6 +209,47 @@ LOG_NEW = '''	bool locked;
 		for (int i = 0; i < 8 && line[i] != 0; i++) {
 			hakios_gic_probe[35] |= (uint64_t)(uint8_t)line[i] << (8 * i);
 		}
+	}
+
+	/*
+	 * hakios: this boot stops at a wait for the clock, and the line before it says so. Here the
+	 * timer is brought due at once and the core watched for it, with the interrupt as the kernel
+	 * has it (DAIF's IRQ clear, so one that arrives is taken and handled): [37]/[38] are the
+	 * core and the interface a moment after it came due, [40]/[41] over the polls after,
+	 * [43]/[44] what was taken meanwhile. The deadline is then put far away again, so the boot
+	 * goes on as it would have.
+	 */
+	if (line[2] == 's' && line[3] == 'l' && line[4] == 'e' && line[5] == 'e' && line[6] == 'p') {
+		extern uint64_t hakios_gic_probe[];
+		uint64_t ctl = 0, isr = 0, hpp, low = 0xffffffffu;
+		int i;
+
+		__builtin_arm_wsr64("CNTV_TVAL_EL0", 2000);
+		__builtin_arm_isb(0xf);
+		for (i = 0; i < 200000; i++) {
+			ctl = __builtin_arm_rsr64("CNTV_CTL_EL0");
+			if ((ctl & 4) != 0) {
+				break;
+			}
+		}
+		hakios_gic_probe[36] = ctl;
+		hakios_gic_probe[37] = __builtin_arm_rsr64("ISR_EL1");
+		hakios_gic_probe[38] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+		hakios_gic_probe[39] = (uint64_t)i;
+		for (i = 0; i < 4000; i++) {
+			isr |= __builtin_arm_rsr64("ISR_EL1");
+			hpp = __builtin_arm_rsr64("ICC_HPPIR1_EL1") & 0xffffff;
+			if (hpp < low) {
+				low = hpp;
+			}
+		}
+		hakios_gic_probe[40] = isr;
+		hakios_gic_probe[41] = low;
+		hakios_gic_probe[42] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+		hakios_gic_probe[43] = hakios_gic_probe[8];
+		hakios_gic_probe[44] = hakios_gic_probe[9];
+		__builtin_arm_wsr64("CNTV_TVAL_EL0", 0x7fffffffu);   /* nothing due for a while */
+		__builtin_arm_isb(0xf);
 	}
 
 	daif = __builtin_arm_rsr64("DAIF");
