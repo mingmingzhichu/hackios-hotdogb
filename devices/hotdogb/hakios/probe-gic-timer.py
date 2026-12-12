@@ -34,12 +34,13 @@ PROBE = '''/*
  * [32] GICR_IGROUPR0, [33] GICR_IGRPMODR0, [25] PPI 27's and 28's priorities (a byte each)
  * [34] how many log lines the kernel wrote, [35] the first eight characters of the last one
  *
- * and at the line "  sleeping <n> ms", the moment before the wait that stops this boot, with the
- * timer made to come due at once (2000 counts):
+ * and once, at the first such line with this kernel's GIC in place, with the timer made to come
+ * due at once (2000 counts):
  * [36] CNTV_CTL_EL0 (ISTATUS says it came due), [37] ISR_EL1, [38] ICC_HPPIR1_EL1 right then
  * [39] CNTV_CTL_EL0 reads until it did
  * [40] ISR_EL1 OR-ed over the polls after, [41] ICC_HPPIR1_EL1 at its lowest, [42] at the end
- * [43]/[44] the interrupts taken since: this driver's, the timer's
+ * [43]/[44] the interrupts taken meanwhile: this driver's, the timer's
+ * [45] CNTV_CTL_EL0 before, [46] ISR_EL1 after the deadline was moved away again
  *
  * [37] with bit 8 set and [41] 27 is a controller that raises the line and an interface that holds
  * the interrupt -- the core it does not reach. [37] 0 with [41] 1023 is one that never raises it,
@@ -219,11 +220,31 @@ LOG_NEW = '''	bool locked;
 	 * [43]/[44] what was taken meanwhile. The deadline is then put far away again, so the boot
 	 * goes on as it would have.
 	 */
-	if (line[2] == 's' && line[3] == 'l' && line[4] == 'e' && line[5] == 'e' && line[6] == 'p') {
+	/*
+	 * hakios: once, at the first line this kernel logs after its own GIC is in place, the timer
+	 * is brought due at once and the core watched for it: [36] CNTV_CTL_EL0 when it came due
+	 * (ISTATUS says so), [37] ISR_EL1 then, [38] ICC_HPPIR1_EL1 then, [39] how many reads of
+	 * CNTV_CTL_EL0 it took, [40] ISR_EL1 OR-ed over the polls after, [41] ICC_HPPIR1_EL1 at its
+	 * lowest over them, [42] at the end, [43]/[44] the interrupts taken meanwhile (this driver's,
+	 * the timer's), [45] what CNTV_CTL_EL0 was before, [46] ISR_EL1 after the deadline was moved.
+	 *
+	 * An interrupt of a level-triggered PPI is pending to this core the moment the timer comes
+	 * due -- ISR_EL1's bit 8 does not care what PSTATE masks, so this says which side fails with
+	 * the core unable to take it: [40] bit 8 set with [41] 27 is a controller and an interface
+	 * that are asking and a core that is not reaching its vector; [40] 0 with [41] 1023 is a
+	 * controller that never raises the line at all.
+	 *
+	 * A previous build hung this on the "  sleeping <n> ms" line by matching its text, and it
+	 * never ran: init's printf does not come through loader_log_line() at all -- only the
+	 * kernel's own kprintf does (21 lines, the last of them an exception report).
+	 */
+	if (hakios_gic_probe[36] == 0 && gicr != 0) {
 		extern uint64_t hakios_gic_probe[];
+		uint64_t ctl0 = __builtin_arm_rsr64("CNTV_CTL_EL0");
 		uint64_t ctl = 0, isr = 0, hpp, low = 0xffffffffu;
 		int i;
 
+		__builtin_arm_wsr64("CNTV_CTL_EL0", 1);          /* enabled, the interrupt not masked */
 		__builtin_arm_wsr64("CNTV_TVAL_EL0", 2000);
 		__builtin_arm_isb(0xf);
 		for (i = 0; i < 200000; i++) {
@@ -249,7 +270,10 @@ LOG_NEW = '''	bool locked;
 		hakios_gic_probe[43] = hakios_gic_probe[8];
 		hakios_gic_probe[44] = hakios_gic_probe[9];
 		__builtin_arm_wsr64("CNTV_TVAL_EL0", 0x7fffffffu);   /* nothing due for a while */
+		__builtin_arm_wsr64("CNTV_CTL_EL0", ctl0 & 1);
 		__builtin_arm_isb(0xf);
+		hakios_gic_probe[45] = ctl0;
+		hakios_gic_probe[46] = __builtin_arm_rsr64("ISR_EL1");
 	}
 
 	daif = __builtin_arm_rsr64("DAIF");
