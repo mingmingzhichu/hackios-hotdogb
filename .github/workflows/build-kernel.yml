@@ -71,6 +71,9 @@ jobs:
           # diagnostic only: it changes nothing the kernel does.
           python3 port/devices/hotdogb/hakios/probe-gic-timer.py hakios
 
+      - name: Say which exception level the loader runs at, and clear HCR_EL2's interrupt routing
+        run: python3 port/devices/hotdogb/hakios/loader-hv.py hakios
+
       - name: Install build tools
         run: |
           # gawk, LLVM (host tools), Python 3.12 and xz, per scripts/setup-macos.sh;
