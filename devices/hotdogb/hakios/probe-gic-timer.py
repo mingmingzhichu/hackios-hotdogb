@@ -60,15 +60,16 @@ PROBE = '''/*
  * [35] GICR_IGROUPR0, [36] GICR_IGRPMODR0, [37] PPI 27's and 28's priorities (byte each)
  * [41] ICC_IAR1_EL1: what the interface hands over when asked (1023: nothing)
  * [42] GICR_ISPENDR0 and [43] GICR_IGROUPR0 after the group/priority/enable rewrite
- * [44] ICC_HPPIR1_EL1 after PMR 0xff and that rewrite
- * [45] DAIF, [46] ISR_EL1 after DAIFClr #7
+ * [44] ICC_HPPIR1_EL1 after PMR 0xff, [47] after IGRPMODR0's bit 27 (group 1 non-secure),
+ *      [48] after the group/priority/enable rewrite; [45]/[46] are IGRPMODR0/IGROUPR0 read back
+ * [49] DAIF, [50] ISR_EL1 after DAIFClr #7
  *
  * A boot with [8] 0 and [21] bit 27 set has the timer pending in its own redistributor and
  * enabled, so [22]/[44] (ICC_HPPIR1) and [41] (ICC_IAR1) say whether the CPU interface is
  * willing to hand it over, and [34]/[38]/[35]/[37] say which of its gates -- the priority mask,
  * a running priority, the group, the interrupt's priority -- is holding it back.
  */
-uint64_t hakios_gic_probe[48] = { 0x48414b494f534731ull };
+uint64_t hakios_gic_probe[56] = { 0x48414b494f534731ull };
 
 '''
 
@@ -142,6 +143,36 @@ VTIMER_NEW = '''	/*
 	gic_write32(gicr + GICR_ICPENDR0, mine);
 
 ''' + VTIMER
+
+# The group.  GICv3 gives an interrupt's group as two bits, and IGROUPR0 alone does not say
+# "non-secure": IGROUPR0 1 with IGRPMODR0 0 is Group 1 *Secure*, which a non-secure kernel is
+# never handed -- the timer stays pending in the redistributor for ever, ICC_HPPIR1 says 1023
+# and the core is never signalled.  The modifier's bit is what makes it Group 1 Non-secure.
+GRPMOD_OLD = '''	gic_write32(gicr + GICR_IGRPMODR0, gic_read32(gicr + GICR_IGRPMODR0) & ~mine);
+'''
+
+GRPMOD_NEW = '''	/* hakios: the modifier sets it, the group bit alone would leave it secure (see above) */
+	gic_write32(gicr + GICR_IGRPMODR0, gic_read32(gicr + GICR_IGRPMODR0) | mine);
+'''
+
+# A redistributor finishes a change of group or priority asynchronously: GICR_CTLR.RWP says so,
+# and until it clears the enable that follows may be judged against the old group.
+ENABLE_OLD = '''	*(volatile uint8_t *)(gicr + GICR_IPRIORITYR(GIC_INTID_VTIMER)) = GIC_PRIORITY_DEFAULT;
+	gic_write32(gicr + GICR_ISENABLER0, mine);
+'''
+
+ENABLE_NEW = '''	*(volatile uint8_t *)(gicr + GICR_IPRIORITYR(GIC_INTID_VTIMER)) = GIC_PRIORITY_DEFAULT;
+	{
+		int spin = 10000;
+
+		/* hakios: let the group and the priority take effect before the interrupt is enabled */
+		__builtin_arm_dsb(0xf);   /* DSB SY */
+		while ((gic_read32(gicr + 0x0000) & GICD_CTLR_RWP) != 0 && --spin != 0) {
+			/* wait for the redistributor */
+		}
+	}
+	gic_write32(gicr + GICR_ISENABLER0, mine);
+'''
 
 # the log's own writer: init's last line before it waits is the last moment the core still runs
 LOG = '''	bool locked;
@@ -231,30 +262,45 @@ PET_NEW = '''	uint64_t deadline;
 			__builtin_arm_isb(0xf);   /* ISB SY */
 		}
 
-		/* the two gates a kernel may open: the mask, and what this frame has for PPI 27 */
+		/*
+		 * Then one gate at a time, each followed by ICC_HPPIR1: the priority mask, then the group
+		 * (IGRPMODR0's bit is what makes an interrupt Group 1 Non-secure -- IGROUPR0 1 with the
+		 * modifier 0 is Group 1 *Secure*, which a non-secure kernel is never handed), then that
+		 * group's bit in IGROUPR0, the priority, and the enable.
+		 */
 		__builtin_arm_wsr64("ICC_PMR_EL1", 0xff);
-		if (gicr != 0) {
-			*(volatile uint32_t *)(gicr + 0x10080) |= (1u << 27);               /* group 1 */
-			*(volatile uint32_t *)(gicr + 0x10d00) &= ~(1u << 27);
-			*(volatile uint8_t *)(gicr + 0x10400 + 27) = 0xa0;                  /* priority */
-			*(volatile uint32_t *)(gicr + 0x10100) = (1u << 27);                 /* enabled */
-			__builtin_arm_dsb(0xf);   /* DSB SY */
-			hakios_gic_probe[42] = *(volatile uint32_t *)(gicr + 0x10200);
-			hakios_gic_probe[43] = *(volatile uint32_t *)(gicr + 0x10080);
-		}
 		__builtin_arm_isb(0xf);
 		hakios_gic_probe[44] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-		kprintf("hakios probe: IAR1 %llx; after PMR 0xff + group/prio/enable: PEND_0 %x "
-		    "GROUPR0 %x HPPIR1 %llx\\n",
-		    hakios_gic_probe[41], (uint32_t)hakios_gic_probe[42], (uint32_t)hakios_gic_probe[43],
-		    hakios_gic_probe[44]);
+
+		if (gicr != 0) {
+			*(volatile uint32_t *)(gicr + 0x10d00) |= (1u << 27);               /* group 1 NS */
+			__builtin_arm_dsb(0xf);   /* DSB SY */
+			hakios_gic_probe[45] = *(volatile uint32_t *)(gicr + 0x10d00);
+			hakios_gic_probe[46] = *(volatile uint32_t *)(gicr + 0x10080);
+			__builtin_arm_isb(0xf);
+			hakios_gic_probe[47] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+
+			*(volatile uint32_t *)(gicr + 0x10080) |= (1u << 27);               /* group 1 */
+			*(volatile uint8_t *)(gicr + 0x10400 + 27) = 0xa0;                  /* priority */
+			*(volatile uint32_t *)(gicr + 0x10100) = (1u << 27);                 /* enabled */
+			__builtin_arm_dsb(0xf);
+			hakios_gic_probe[42] = *(volatile uint32_t *)(gicr + 0x10200);
+			hakios_gic_probe[43] = *(volatile uint32_t *)(gicr + 0x10080);
+			__builtin_arm_isb(0xf);
+			hakios_gic_probe[48] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+		}
+		kprintf("hakios probe: IAR1 %llx; HPPIR1 after PMR %llx, after group NS %llx (GRPMODR0 %x "
+		    "GROUPR0 %x), after enable/prio %llx (PEND_0 %x GROUPR0 %x)\\n",
+		    hakios_gic_probe[41], hakios_gic_probe[44], hakios_gic_probe[47],
+		    (uint32_t)hakios_gic_probe[45], (uint32_t)hakios_gic_probe[46], hakios_gic_probe[48],
+		    (uint32_t)hakios_gic_probe[42], (uint32_t)hakios_gic_probe[43]);
 
 		__builtin_arm_wsr("DAIFClr", 7);        /* D, A and IRQ, as this kernel's own enabling does */
 		__builtin_arm_isb(0xf);
-		hakios_gic_probe[45] = __builtin_arm_rsr64("DAIF");
-		hakios_gic_probe[46] = __builtin_arm_rsr64("ISR_EL1");
-		kprintf("hakios probe: after DAIFClr #7: DAIF %llx ISR %llx, irqs taken %llu\\n",
-		    hakios_gic_probe[45], hakios_gic_probe[46], hakios_gic_probe[8]);
+		hakios_gic_probe[49] = __builtin_arm_rsr64("DAIF");
+		hakios_gic_probe[50] = __builtin_arm_rsr64("ISR_EL1");
+		kprintf("hakios probe: after DAIFClr #7: DAIF %llx ISR %llx, irqs taken %llu\n",
+		    hakios_gic_probe[49], hakios_gic_probe[50], hakios_gic_probe[8]);
 	}
 '''
 
@@ -287,12 +333,14 @@ def main():
         (DIST, DIST_NEW, 'the distributor block'),
         (INSTALL, INSTALL_NEW, 'ml_install_interrupt_handler()'),
         (VTIMER, VTIMER_NEW, 'the virtual timer PPI'),
-    ], done='hakios_gic_probe[48]')
+        (GRPMOD_OLD, GRPMOD_NEW, 'the group modifier write'),
+        (ENABLE_OLD, ENABLE_NEW, 'the enable after the priority'),
+    ], done='hakios_gic_probe[56]')
     patch(lr, [
         (LOG, LOG_NEW, 'loader_log_line()\'s DAIF read'),
         (PET, PET_NEW, 'hv_wdt_pet()\'s first line'),
     ], done='hakios_gic_probe[23]')
-    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[48]')
+    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[56]')
 
 
 main()
