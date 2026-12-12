@@ -54,12 +54,15 @@ PROBE = '''/*
  * [27] GICD_CTLR before the driver enabled group 1, [28] GICD_TYPER
  * [29] GICD_CTLR after it
  * [30] the distributor's kernel address, [31] this processor's redistributor frame's
+ * [32] GICR_ISACTIVER0 -- the interrupts the controller believes are still being handled
+ * [33] CNTVCT_EL0 at that heartbeat
  *
  * What a boot with [8] 0 then means: [24] 1 (and [8] moving) is a core that was not listening;
  * [24] 0 with [21] set is a controller that has the interrupt pending and does not raise the
- * line; [21] clear with [18] set is a timer whose PPI does not reach the controller.
+ * line; [21] clear with [18] set is a timer whose PPI does not reach the controller; and [32]
+ * with bit 27 set is one that was taken and never ended, which the GIC will not raise again.
  */
-uint64_t hakios_gic_probe[32] = { 0x48414b494f534731ull };
+uint64_t hakios_gic_probe[40] = { 0x48414b494f534731ull };
 
 '''
 
@@ -119,6 +122,21 @@ INSTALL_NEW = '''	/* hakios: the CPU interface as this driver left it, for "oem 
 
 ''' + INSTALL
 
+# the virtual timer's PPI: what this frame may still be holding active from before
+VTIMER = '''	/* Virtual timer PPI (and those): Group 1 (IRQ), default priority, enabled */
+'''
+
+VTIMER_NEW = '''	/*
+	 * hakios: an interrupt this frame still holds active is one the controller will not raise
+	 * again until it is ended -- a core that went down inside the timer's handler, or a boot
+	 * loader that used the virtual timer itself. Nothing of this core's is legitimately active at
+	 * cpu init, so it is ended here; a pending one goes too (rtclock sets the timer again).
+	 */
+	gic_write32(gicr + GICR_ICACTIVER0, mine);
+	gic_write32(gicr + GICR_ICPENDR0, mine);
+
+''' + VTIMER
+
 # the log's own writer: init's last line before it waits is the last moment the core still runs
 LOG = '''	bool locked;
 
@@ -172,12 +190,15 @@ PET_NEW = '''	uint64_t deadline;
 			hakios_gic_probe[20] = *(volatile uint32_t *)(gicr + 0x0014);        /* GICR_WAKER */
 			hakios_gic_probe[21] = *(volatile uint32_t *)(gicr + 0x10200);       /* GICR_ISPENDR0 */
 			hakios_gic_probe[26] = *(volatile uint32_t *)(gicr + 0x10100);       /* GICR_ISENABLER0 */
+			hakios_gic_probe[32] = *(volatile uint32_t *)(gicr + 0x10380);       /* GICR_ISACTIVER0 */
 		}
+		hakios_gic_probe[33] = __builtin_arm_rsr64("CNTVCT_EL0");
 		kprintf("hakios probe: beat %llu DAIF %llx ISR %llx CTL %llx GICD_CTLR %x WAKER %x "
-		    "PEND_0 %x ENA_0 %x HPPIR1 %llx ICC_CTLR %llx\\n",
+		    "PEND_0 %x ENA_0 %x ACTIVE_0 %x HPPIR1 %llx ICC_CTLR %llx now %llx\\n",
 		    loader_live.heartbeat, hakios_gic_probe[16], hakios_gic_probe[17], hakios_gic_probe[18],
 		    (uint32_t)hakios_gic_probe[19], (uint32_t)hakios_gic_probe[20], (uint32_t)hakios_gic_probe[21],
-		    (uint32_t)hakios_gic_probe[26], hakios_gic_probe[22], hakios_gic_probe[25]);
+		    (uint32_t)hakios_gic_probe[26], (uint32_t)hakios_gic_probe[32],
+		    hakios_gic_probe[22], hakios_gic_probe[25], hakios_gic_probe[33]);
 		__builtin_arm_wsr("DAIFClr", DAIFSC_IRQF | DAIFSC_FIQF);
 		__builtin_arm_isb(0xf);   /* ISB SY */
 		hakios_gic_probe[23] = __builtin_arm_rsr64("DAIF");
@@ -215,12 +236,13 @@ def main():
         (TIMER_OLD, TIMER_NEW, 'the virtual timer branch'),
         (DIST, DIST_NEW, 'the distributor block'),
         (INSTALL, INSTALL_NEW, 'ml_install_interrupt_handler()'),
-    ], done='hakios_gic_probe[32]')
+        (VTIMER, VTIMER_NEW, 'the virtual timer PPI'),
+    ], done='hakios_gic_probe[40]')
     patch(lr, [
         (LOG, LOG_NEW, 'loader_log_line()\'s DAIF read'),
         (PET, PET_NEW, 'hv_wdt_pet()\'s first line'),
     ], done='hakios_gic_probe[23]')
-    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[32]')
+    print('probe-gic-timer: the GIC, the redistributor and the core are in hakios_gic_probe[40]')
 
 
 main()
