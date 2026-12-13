@@ -236,14 +236,14 @@ jobs:
                   -fno-stack-protector -fno-builtin -I lib/libmini)
           "$CC" "${CFLAGS[@]}" -c lib/libmini/mini.c  -o "$OUT/mini.o"
           "$CC" "${CFLAGS[@]}" -c lib/libmini/start.S -o "$OUT/start.o"
-          for p in stage0 init; do
+          for p in stage0 init child; do
             "$CC" "${CFLAGS[@]}" -Wl,-e,_start -Wl,-pagezero_size,0x100000000 \
               -o "$OUT/$p" "init/$p.c" "$OUT/mini.o" "$OUT/start.o"
             ls -l "$OUT/$p"
           done
-          file "$OUT/stage0" "$OUT/init"
-          # both must be arm64 Mach-Os: a Linux ELF here would mount nothing and exec nothing
-          for p in stage0 init; do
+          file "$OUT/stage0" "$OUT/init" "$OUT/child"
+          # all three must be arm64 Mach-Os: a Linux ELF here would mount nothing and exec nothing
+          for p in stage0 init child; do
             case "$(file -b "$OUT/$p")" in
               *Mach-O*arm64*) ;;
               *) echo "::error::$p is not an arm64 Mach-O"; exit 1;;
@@ -259,5 +259,6 @@ jobs:
           path: |
             small-obj/stage0
             small-obj/init
+            small-obj/child
           if-no-files-found: ignore
 
