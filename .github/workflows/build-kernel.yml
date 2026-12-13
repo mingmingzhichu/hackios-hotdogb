@@ -56,29 +56,27 @@ jobs:
           cp port/devices/hotdogb/hakios/README.md hakios/arch/arm64/boot/dts/hotdogb/ 2>/dev/null || true
           cd hakios && python3 tools/boards.py check || true
 
-      - name: Patch the checkpoint return (BootArgs is not set yet at cp30)
-        run: python3 port/devices/hotdogb/hakios/fix-loader-return.py hakios/arch/arm64/kernel/loader_return.c
-
-      - name: Keep the boot's interrupt and timer state for "oem peek" (a timed sleep never wakes)
+      # The kernel is built from the assembled tree ($XNU_SRC = Apple's release + kernel/overlay +
+      # kernel/patches, named xnu-12377-hakios beside the repository), not from this repository's
+      # working tree. Every device patch below only takes effect when it edits that tree, so it is
+      # assembled here first and patched afterwards; "Build the kernel" then finds it in place and
+      # skips its own assemble (its --update leaves the patched files alone: the repository has
+      # nothing new against them). loader-hv stays on the repository tree — the loader really is
+      # built from it.
+      - name: Assemble the kernel tree, then patch that tree
         run: |
-          # The real system image's boot stops at init's first wait for the clock, and the
-          # kernel's ten-second heartbeat stops with it, while a busy loop runs its seconds
-          # to the millisecond. A first probe showed the GIC configured exactly as the driver
-          # wrote it and 0 interrupts taken: either the timer never asks or it asks and is not
-          # heard. So the counters, the CPU interface's numbers and the timer's own registers
-          # (at the last line of the log, which is the moment before the wait) go into one
-          # exported array (hakios_gic_probe) that the loader reads back after a hang. A
-          # diagnostic only: it changes nothing the kernel does.
-          python3 port/devices/hotdogb/hakios/probe-gic-timer.py hakios
-
-      - name: Take the virtual timer's interrupt on the number these trees actually use (PPI 3)
-        run: python3 port/devices/hotdogb/hakios/vtimer-intid.py hakios
-
-      - name: Ask the GIC, once, whether a non-secure kernel may group its own PPIs
-        run: python3 port/devices/hotdogb/hakios/gic-env.py hakios
-
-      - name: Say which exception level the loader runs at, and clear HCR_EL2's interrupt routing
-        run: python3 port/devices/hotdogb/hakios/loader-hv.py hakios
+          cd hakios
+          . kernel/env.sh
+          [ -e "$XNU_SRC" ] || kernel/assemble.sh "$XNU_SRC"
+          D="$PWD/port/devices/hotdogb/hakios"
+          python3 "$D/fix-loader-return.py" "$XNU_SRC/arch/arm64/kernel/loader_return.c"
+          python3 "$D/probe-gic-timer.py" "$XNU_SRC"
+          python3 "$D/vtimer-intid.py" "$XNU_SRC"
+          python3 "$D/gic-env.py" "$XNU_SRC"
+          python3 "$D/loader-hv.py" "$PWD"
+          N=$(grep -c hakios_gic_probe "$XNU_SRC/arch/arm64/kernel/gic_v3_irq.c")
+          echo "hakios_gic_probe occurrences in the assembled tree: $N"
+          [ "$N" -gt 0 ] || { echo "::error::the probe did not land in the assembled tree"; exit 1; }
 
       - name: Install build tools
         run: |
