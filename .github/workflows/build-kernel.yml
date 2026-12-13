@@ -68,7 +68,7 @@ jobs:
           cd hakios
           . kernel/env.sh
           [ -e "$XNU_SRC" ] || kernel/assemble.sh "$XNU_SRC"
-          D="$PWD/port/devices/hotdogb/hakios"
+          D="$GITHUB_WORKSPACE/port/devices/hotdogb/hakios"
           python3 "$D/fix-loader-return.py" "$XNU_SRC/arch/arm64/kernel/loader_return.c"
           python3 "$D/probe-gic-timer.py" "$XNU_SRC"
           python3 "$D/vtimer-intid.py" "$XNU_SRC"
