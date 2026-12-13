@@ -69,12 +69,30 @@ jobs:
           . kernel/env.sh
           [ -e "$XNU_SRC" ] || kernel/assemble.sh "$XNU_SRC"
           D="$GITHUB_WORKSPACE/port/devices/hotdogb/hakios"
-          python3 "$D/fix-loader-return.py" "$XNU_SRC/arch/arm64/kernel/loader_return.c"
-          python3 "$D/probe-gic-timer.py" "$XNU_SRC"
-          python3 "$D/vtimer-intid.py" "$XNU_SRC"
-          python3 "$D/gic-env.py" "$XNU_SRC"
+          # The repository keeps the kernel's bring-up files in arch/arm64/kernel/, and
+          # assemble.sh maps that whole directory to osfmk/arm64/ in the tree the kernel is
+          # really built from (kernel/lib.sh's map). The patch scripts read and rewrite
+          # <tree>/arch/arm64/kernel/<file>; they are given a directory of symbolic links to
+          # the real files instead, and open(path, 'w') follows a link and truncates the
+          # target in place.
+          for f in gic_v3_irq.c loader_return.c; do
+            [ -e "$XNU_SRC/osfmk/arm64/$f" ] || {
+              echo "::error::$XNU_SRC/osfmk/arm64/$f is missing; osfmk/arm64 holds:"
+              ls "$XNU_SRC/osfmk/arm64" | head -20
+              exit 1
+            }
+          done
+          H="$RUNNER_TEMP/kernel-tree"
+          rm -rf "$H"; mkdir -p "$H/arch/arm64/kernel"
+          for f in gic_v3_irq.c loader_return.c; do
+            ln -s "$XNU_SRC/osfmk/arm64/$f" "$H/arch/arm64/kernel/$f"
+          done
+          python3 "$D/fix-loader-return.py" "$H/arch/arm64/kernel/loader_return.c"
+          python3 "$D/probe-gic-timer.py" "$H"
+          python3 "$D/vtimer-intid.py" "$H"
+          python3 "$D/gic-env.py" "$H"
           python3 "$D/loader-hv.py" "$PWD"
-          N=$(grep -c hakios_gic_probe "$XNU_SRC/arch/arm64/kernel/gic_v3_irq.c")
+          N=$(grep -c hakios_gic_probe "$XNU_SRC/osfmk/arm64/gic_v3_irq.c")
           echo "hakios_gic_probe occurrences in the assembled tree: $N"
           [ "$N" -gt 0 ] || { echo "::error::the probe did not land in the assembled tree"; exit 1; }
 
