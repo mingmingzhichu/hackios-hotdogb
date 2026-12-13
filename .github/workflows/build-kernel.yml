@@ -217,3 +217,47 @@ jobs:
           name: hotdogb-inject-libs
           path: inj-obj/*.dylib
           if-no-files-found: ignore
+
+      # The two freestanding programs of the small image (/dev/md1): stage0, which the system
+      # image keeps as /sbin/launchd, mounts md1 on /hakios and execs the init in it; and init,
+      # which lays out /private/var from etc/var.skel and runs etc/rc ("exec /sbin/launchd.darwin").
+      # Upstream builds them with xnu-clang (a clang wrapper) out of libmini; they need no SDK
+      # at all — -nostdlib -ffreestanding, only libmini and the kernel's build_date.h — so
+      # Xcode's clang and ld64 do it here, where the kernel build has just written build_date.h.
+      - name: Build the small image's programs (stage0, init)
+        id: small
+        continue-on-error: true
+        working-directory: hakios
+        run: |
+          OUT="$GITHUB_WORKSPACE/small-obj"
+          mkdir -p "$OUT"
+          CC="$(xcrun --sdk iphoneos --find clang)"
+          CFLAGS=(-target arm64-apple-ios16.0 -Os -static -nostdlib -ffreestanding
+                  -fno-stack-protector -fno-builtin -I lib/libmini)
+          "$CC" "${CFLAGS[@]}" -c lib/libmini/mini.c  -o "$OUT/mini.o"
+          "$CC" "${CFLAGS[@]}" -c lib/libmini/start.S -o "$OUT/start.o"
+          for p in stage0 init; do
+            "$CC" "${CFLAGS[@]}" -Wl,-e,_start -Wl,-pagezero_size,0x100000000 \
+              -o "$OUT/$p" "init/$p.c" "$OUT/mini.o" "$OUT/start.o"
+            ls -l "$OUT/$p"
+          done
+          file "$OUT/stage0" "$OUT/init"
+          # both must be arm64 Mach-Os: a Linux ELF here would mount nothing and exec nothing
+          for p in stage0 init; do
+            case "$(file -b "$OUT/$p")" in
+              *Mach-O*arm64*) ;;
+              *) echo "::error::$p is not an arm64 Mach-O"; exit 1;;
+            esac
+          done
+          echo "dir=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the small image's programs
+        if: steps.small.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-smallimage
+          path: |
+            small-obj/stage0
+            small-obj/init
+          if-no-files-found: ignore
+
