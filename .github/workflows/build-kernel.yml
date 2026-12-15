@@ -96,8 +96,8 @@ jobs:
           N=$(grep -c hakios_gic_probe "$XNU_SRC/osfmk/arm64/gic_v3_irq.c")
           echo "hakios_gic_probe occurrences in the assembled tree: $N"
           [ "$N" -gt 0 ] || { echo "::error::the probe did not land in the assembled tree"; exit 1; }
-          grep -q "hakios: launchd reads rd=md0" "$XNU_SRC/bsd/kern/kern_sysctl.c" || {
-            echo "::error::the rd=md0 hide did not land in the assembled tree"; exit 1; }
+          grep -q 'strnstr(w, "rd=md"' "$XNU_SRC/bsd/kern/kern_sysctl.c" || {
+            echo "::error::the rd=md0 mask is not in the assembled tree's kern_sysctl.c"; exit 1; }
 
       - name: Install build tools
         run: |
@@ -221,7 +221,7 @@ jobs:
           # landed in $OBJ is made usable here: the header's CPU subtype named arm64e
           # (0x80000002, arm64 code with chained fixups has no PAC for pacstrip to rewrite)
           # and an ad hoc signature.
-          for f in "$OBJ"/*.dylib; do
+          for f in "$OBJ"/*.dylib "$OBJ/HakiosAudio"; do
             [ -e "$f" ] || continue
             python3 "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/fix-dylibs.py" "$f"
             "$(command -v ldid)" -S "$f" || echo "::warning::ldid -S failed for $f"
@@ -234,7 +234,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: hotdogb-inject-libs
-          path: inj-obj/*.dylib
+          path: |
+            inj-obj/*.dylib
+            inj-obj/HakiosAudio
           if-no-files-found: ignore
 
       # The two freestanding programs of the small image (/dev/md1): stage0, which the system
