@@ -91,10 +91,13 @@ jobs:
           python3 "$D/probe-gic-timer.py" "$H"
           python3 "$D/vtimer-intid.py" "$H"
           python3 "$D/gic-env.py" "$H"
+          python3 "$D/hide-rd.py" "$XNU_SRC"
           python3 "$D/loader-hv.py" "$PWD"
           N=$(grep -c hakios_gic_probe "$XNU_SRC/osfmk/arm64/gic_v3_irq.c")
           echo "hakios_gic_probe occurrences in the assembled tree: $N"
           [ "$N" -gt 0 ] || { echo "::error::the probe did not land in the assembled tree"; exit 1; }
+          grep -q "hakios: launchd reads rd=md0" "$XNU_SRC/bsd/kern/kern_sysctl.c" || {
+            echo "::error::the rd=md0 hide did not land in the assembled tree"; exit 1; }
 
       - name: Install build tools
         run: |
