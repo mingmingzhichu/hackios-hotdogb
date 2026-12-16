@@ -14,6 +14,10 @@ So this prints CurrentEL before the hand-off and, when EL2 is this loader's own,
 ICH_HCR_EL2 were, clears the routing (bits 5:3, AMO/IMO/FMO) and ICH_HCR_EL2.En, and prints
 HCR_EL2 again. A loader at EL1 prints 1 and changes nothing: then EL2 belongs to someone else.
 
+The loader's print() knows only %s, %x, %d (64-bit), %u (unsigned int) and %%: a %llx/%lld
+consumes no argument, so the %s after it took the counter difference (0xffffffffffffffe8) for a
+string address and the loader died with a UEFI data abort, resetting the phone into Android.
+
 usage: loader-hv.py <tree with arch/arm64/boot/src/run.c>
 """
 import os
@@ -33,8 +37,8 @@ BLOCK = '''\
 	uint64_t pct, vct, ctl;
 
 	print("hv: CurrentEL %d\\n", el);
-	print("hv: PFR0 %llx (EL2/EL1/EL0 implemented, GIC field)\\n", READ_SYSREG(ID_AA64PFR0_EL1));
-	print("hv: CNTVCT %llx CNTV_CTL %llx\\n", READ_SYSREG(CNTVCT_EL0), READ_SYSREG(CNTV_CTL_EL0));
+	print("hv: PFR0 %x (EL2/EL1/EL0 implemented, GIC field)\\n", READ_SYSREG(ID_AA64PFR0_EL1));
+	print("hv: CNTVCT %x CNTV_CTL %x\\n", READ_SYSREG(CNTVCT_EL0), READ_SYSREG(CNTV_CTL_EL0));
 	/*
 	 * The physical timer's own counters and control, from EL1. A hypervisor that hands the
 	 * guest only the virtual timer leaves CNTHCTL_EL2.EL1PCTEN clear, and the read below is
@@ -43,9 +47,9 @@ BLOCK = '''\
 	 * virtual one -- which is the one a hypervisor has to inject, and does not.
 	 */
 	pct = READ_SYSREG(CNTPCT_EL0);
-	print("hv: CNTPCT %llx\\n", pct);
+	print("hv: CNTPCT %x\\n", pct);
 	ctl = READ_SYSREG(CNTP_CTL_EL0);
-	print("hv: CNTP_CTL %llx (ISTATUS %d, IMASK %d, ENABLE %d)\\n",
+	print("hv: CNTP_CTL %x (ISTATUS %d, IMASK %d, ENABLE %d)\\n",
 	    ctl, (int)((ctl >> 2) & 1), (int)((ctl >> 1) & 1), (int)(ctl & 1));
 	vct = READ_SYSREG(CNTVCT_EL0);
 	/*
@@ -55,7 +59,7 @@ BLOCK = '''\
 	 * and the virtual timer's interrupt is then its to deliver -- PPI 27, pending for ever in
 	 * the frame, never signalled, is exactly a delivery it never makes.
 	 */
-	print("hv: CNTVOFF %lld counts (%s)\\n", (long long)(pct - vct),
+	print("hv: CNTVOFF delta %x counts (%s)\\n", pct - vct,
 	    pct == vct ? "none: no hypervisor offsets the virtual counter" :
 	    "a hypervisor offsets the virtual counter");
 	if (el == 2) {
