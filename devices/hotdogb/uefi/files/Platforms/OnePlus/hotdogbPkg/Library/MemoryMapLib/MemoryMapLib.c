@@ -62,7 +62,17 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   /* MLVM, 0xA0000000 and up, is left to RamPartitionDxe as upstream does. */
 
   {"DXE Heap", 0x0C0000000, 0x30000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
-  {"RAM Partition", 0x140000000, 0x40000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  /* "RAM Partition": all of the RAM above the payload, 0xF4000000..0x280000000 (6312 MB), as one
+   * descriptor.  It used to be three regions - this 1 GB at 0x140000000, and the two that
+   * RamPartitionDxe adds later from the phone's RAM partition table (0xF4000000+1216 MB and
+   * 0x180000000+4096 MB).  Those three are adjacent but DxeCore keeps them as three memory-map
+   * entries (the second one is created from a memory-allocation HOB, the others by
+   * RamPartitionDxe through gDS->AddMemorySpace, with different attributes), and
+   * AllocateAddress refuses any range that crosses entries (CoreConvertPagesEx: "covers
+   * multiple entries").  So the loader's window could only be one of them: the 4 GB at
+   * 0x180000000, leaving the kernel 4095 MB of the phone's 8 GB.  Declared here, the whole
+   * range is one HOB and one entry, and the loader claims all 6.19 GB in one call. */
+  {"RAM Partition", 0xF4000000, 0x18C000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
 
   {"AOP_SS_MSG_RAM", 0x0C300000, 0x00100000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IMEM Base", 0x14680000, 0x00040000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},

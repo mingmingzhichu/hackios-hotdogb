@@ -12,10 +12,14 @@ choose_window() (arch/arm64/boot/src/window.c) took the largest single descripto
 4 GB, so the kernel ran with 4095 MB and a third of the phone stayed unused.  This
 patch makes it collect the free ranges (both sides of the payload when it splits
 one), put them in address order and join those that touch: one 6.19 GB window,
-0xF4000000..0x280000000 (6335 MB for the kernel; MAX_MEM_SIZE still caps at 7.75 GB).
-The resident root image then has 5.3 GB of room instead of 2.5 GB; the fastboot
-stage download itself stays limited to 4 GiB - 1, so a system image can be up to
-about 3.99 GB.
+0xF4000000..0x280000000.
+
+The firmware's own memory map may still hold several entries inside that block, and
+DXE's AllocateAddress refuses a range crossing them (EFI_NOT_FOUND); claim_block()
+therefore claims the window piecewise, splitting only a refused range, until every
+page of it is EfiLoaderData.  The kernel then gets memSize 6335 MB instead of
+4095 MB; the resident root image has ~5.3 GB of room (the fastboot stage download
+itself stays limited to 4 GiB - 1, so a system image can be up to ~3.99 GB).
 
 usage: window-merge.py <tree with arch/arm64/boot/src/window.c>
 """
@@ -107,30 +111,152 @@ NEW = '''\
 	}
 '''
 
+CLAIM_BLOCK = '''\
+/* Claim [lo, hi) as EfiLoaderData.  DXE refuses an AllocateAddress that crosses one of its
+ * memory-map entries (EFI_NOT_FOUND), so a refused range is split in two and both halves
+ * claimed in turn.  The split falls on a 32 MB boundary (BASE_ALIGN, the size this board's
+ * entries end on) so that the cuts land on the entry boundaries instead of stepping over
+ * them and leaving a last piece that straddles one; inside a single 32 MB block it splits
+ * by pages.  A half that fails gives back what the other half claimed. */
+static int
+claim_block(uint64_t lo, uint64_t hi)
+{
+	uint64_t claim = lo;
+	efi_status s = BS->allocate_pages(AllocateAddress, EfiLoaderData, (hi - lo) >> 12, &claim);
+
+	if (!EFI_ERROR(s)) {
+		return 1;
+	}
+	if (hi - lo <= 0x1000) {
+		print("claim %x size %x failed: %x\\n", lo, hi - lo, s);
+		return 0;
+	}
+	uint64_t mid;
+	if (hi - lo > BASE_ALIGN) {
+		mid = (lo + ((hi - lo) >> 1)) & ~(BASE_ALIGN - 1);
+		if (mid <= lo) {
+			mid = lo + BASE_ALIGN;
+		}
+		if (mid >= hi) {
+			mid = hi - BASE_ALIGN;
+		}
+	} else {
+		mid = lo + (((hi - lo) >> 1) & ~(uint64_t)0xFFF);
+	}
+	if (mid <= lo || mid >= hi) {
+		print("claim %x size %x failed: %x\\n", lo, hi - lo, s);
+		return 0;
+	}
+	if (!claim_block(lo, mid)) {
+		return 0;
+	}
+	if (!claim_block(mid, hi)) {
+		BS->free_pages(lo, (mid - lo) >> 12);
+		return 0;
+	}
+	return 1;
+}
+
+'''
+
+# The first version of claim_block (split the range in half by pages): upgrade trees that have it.
+CLAIM_BLOCK_V1 = '''\
+/* Claim [lo, hi) as EfiLoaderData; DXE refuses an AllocateAddress that crosses one of its
+ * memory-map entries, so a refused range is split in two and the halves claimed in turn. */
+static int
+claim_block(uint64_t lo, uint64_t hi)
+{
+	uint64_t claim = lo;
+	efi_status s = BS->allocate_pages(AllocateAddress, EfiLoaderData, (hi - lo) >> 12, &claim);
+
+	if (!EFI_ERROR(s)) {
+		return 1;
+	}
+	if (hi - lo <= BASE_ALIGN) {
+		print("claim %x size %x failed: %x\\n", lo, hi - lo, s);
+		return 0;
+	}
+	uint64_t mid = lo + (((hi - lo) >> 1) & ~(uint64_t)0xFFF);
+
+	return claim_block(lo, mid) && claim_block(mid, hi);
+}
+
+'''
+
+CLAIM_OLD = '''\
+	/* UEFI stays alive while the kernel runs, so the kernel must own all of its window. */
+	uint64_t claim = best_base;
+	efi_status s = BS->allocate_pages(AllocateAddress, EfiLoaderData, best_size >> 12, &claim);
+	print("phys window %x size %x, claim status %x\\n", best_base, best_size, s);
+	if (EFI_ERROR(s)) {
+		return 0;
+	}
+'''
+
+CLAIM_NEW = '''\
+	/*
+	 * UEFI stays alive while the kernel runs, so the kernel must own all of its window.
+	 * The firmware's own map may still hold several entries inside the block joined above,
+	 * and its AllocateAddress refuses a range that crosses them: claim it piecewise.
+	 */
+	if (!claim_block(best_base, best_base + best_size)) {
+		return 0;
+	}
+	print("phys window %x size %x claimed\\n", best_base, best_size);
+'''
+
 
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     path = os.path.join(sys.argv[1], 'arch/arm64/boot/src/window.c')
     text = open(path, encoding='utf-8', newline='').read()
-    if 'seg_lo[128]' in text:
-        print(f'{path}: already joins touching free ranges')
+    changed = False
+
+    if 'seg_lo[128]' not in text:
+        anchor = 'if (d->type != EfiConventionalMemory) {'
+        if text.count(anchor) != 1:
+            sys.exit(f'{path}: the free-range test is not there once ({text.count(anchor)})')
+        loop = 'for (uint64_t off = 0; off < map_size; off += desc_size) {'
+        at = text.find(anchor)
+        start = text.rfind(loop, 0, at)
+        if start < 0:
+            sys.exit(f'{path}: no memory-map loop before the free-range test')
+        start = text.rfind('\n', 0, start) + 1
+        printline = '\tprint("largest free block %x size %x\\n", best_base, best_size);'
+        end = text.find(printline, at)
+        if end < 0:
+            sys.exit(f'{path}: no largest-free-block print after the loop')
+        text = text[:start] + NEW + text[end:]
+        changed = True
+
+    if CLAIM_BLOCK_V1 in text:
+        if text.count(CLAIM_BLOCK_V1) != 1:
+            sys.exit(f'{path}: the first claim_block is there more than once')
+        text = text.replace(CLAIM_BLOCK_V1, CLAIM_BLOCK)
+        changed = True
+    elif 'claim_block(' not in text:
+        anchor = 'static int\nchoose_window(const struct payload_info *pi)\n{'
+        if text.count(anchor) != 1:
+            sys.exit(f'{path}: choose_window is not there once ({text.count(anchor)})')
+        text = text.replace(anchor, CLAIM_BLOCK + anchor)
+        changed = True
+    elif CLAIM_BLOCK not in text:
+        sys.exit(f'{path}: claim_block is there but not in a shape this script knows')
+
+    if CLAIM_OLD in text:
+        if text.count(CLAIM_OLD) != 1:
+            sys.exit(f'{path}: the window claim is there more than once')
+        text = text.replace(CLAIM_OLD, CLAIM_NEW)
+        changed = True
+    elif CLAIM_NEW not in text:
+        sys.exit(f'{path}: neither the old nor the new window claim was found')
+
+    if not changed:
+        print(f'{path}: already joins touching free ranges and claims them piecewise')
         return
-    anchor = 'if (d->type != EfiConventionalMemory) {'
-    if text.count(anchor) != 1:
-        sys.exit(f'{path}: the free-range test is not there once ({text.count(anchor)})')
-    loop = 'for (uint64_t off = 0; off < map_size; off += desc_size) {'
-    at = text.find(anchor)
-    start = text.rfind(loop, 0, at)
-    if start < 0:
-        sys.exit(f'{path}: no memory-map loop before the free-range test')
-    start = text.rfind('\n', 0, start) + 1
-    printline = '\tprint("largest free block %x size %x\\n", best_base, best_size);'
-    end = text.find(printline, at)
-    if end < 0:
-        sys.exit(f'{path}: no largest-free-block print after the loop')
-    open(path, 'w', encoding='utf-8', newline='').write(text[:start] + NEW + text[end:])
-    print(f'{path}: choose_window now joins touching free ranges')
+    open(path, 'w', encoding='utf-8', newline='').write(text)
+    print(f'{path}: joins touching free ranges, claims the window piecewise')
 
 
 main()
