@@ -97,6 +97,9 @@ jobs:
           python3 "$D/gic-env.py" "$H"
           python3 "$D/hide-rd.py" "$XNU_SRC"
           python3 "$D/loader-hv.py" "$PWD"
+          # Join touching free RAM descriptors in choose_window(): hotdogb's 8 GB arrives as
+          # 1216 + 1024 + 4096 MB pieces, a 4 GB window without this (window-merge.py).
+          python3 "$D/window-merge.py" "$PWD"
           N=$(grep -c hakios_gic_probe "$XNU_SRC/osfmk/arm64/gic_v3_irq.c")
           echo "hakios_gic_probe occurrences in the assembled tree: $N"
           [ "$N" -gt 0 ] || { echo "::error::the probe did not land in the assembled tree"; exit 1; }
