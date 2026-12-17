@@ -7,9 +7,9 @@
 	description = "OnePlus 7T";
 	soc = "sm8150";
 
-	// Nothing yet: a feature is listed once its driver has been seen to work on this board
-	// (Documentation/porting.md goes through them in the order to try).
-	features = <>;
+	// Listed: the SoC file already has what each needs (cpufreq { }, rpmh { }, spmi { }) and the keys
+	// above. They stay off until booted with cpufreq=1 / ddr=1 / buttons=1 (Documentation/boot-args.md).
+	features = "cpufreq-epss", "ddr-rpmh", "buttons-pmic";
 
 	backlight {
 		type = "soft";
