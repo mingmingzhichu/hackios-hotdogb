@@ -50,7 +50,7 @@
   INF Binaries/hotdogb/QcomPkg/Drivers/ClockDxe/ClockDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/HWIODxe/HWIODxe.inf
-  INF Binaries/hotdogb/QcomPkg/Drivers/GpiDxe/GpiDxe.inf
+  # INF Binaries/hotdogb/QcomPkg/Drivers/GpiDxe/GpiDxe.inf  # HakiOS: same panic family as PILDxe (fwload from storage)
   INF Binaries/hotdogb/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/SPMIDxe/SPMIDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/SdccDxe/SdccDxe.inf
@@ -58,7 +58,7 @@
   INF Binaries/hotdogb/QcomPkg/Drivers/TLMMDxe/TLMMDxe.inf
 
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
-  INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf
+  # INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf  # its panel init faults in DXE; GOP comes from SimpleFbDxe
 !else
   INF SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 !endif
@@ -88,5 +88,5 @@
 
   INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
 
-  INF Binaries/hotdogb/QcomPkg/Drivers/PILDxe/PILDxe.inf
+  # INF Binaries/hotdogb/QcomPkg/Drivers/PILDxe/PILDxe.inf  # HakiOS: no storage, PIL panics on UFS
   INF Binaries/hotdogb/QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf

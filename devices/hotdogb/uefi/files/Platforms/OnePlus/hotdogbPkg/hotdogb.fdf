@@ -102,6 +102,8 @@ READ_LOCK_STATUS   = TRUE
   #}
 
   !include QcomPkg/Extra.fdf.inc
+  # Boot logo and the other graphics BootManager asks for: DisplayBootGraphic looks
+  # up PcdLogoFile in the FV and this file is what puts it there.
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 8

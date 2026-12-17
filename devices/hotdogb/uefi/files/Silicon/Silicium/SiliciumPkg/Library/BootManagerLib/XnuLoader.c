@@ -293,6 +293,25 @@ XnuLoaderMain ()
 {
   EFI_TIME Time;
 
+#ifdef XNU_STAGE_HOLD
+  //
+  // Reachability probe: DXE and BDS are done, the RAM payload has not been touched
+  // yet. If the phone stays on this screen, everything before the payload works and
+  // the reset comes from the payload path; if it still drops to 900E, the fault is in
+  // DXE and no amount of payload work will help.
+  //
+  // The stall has to keep the platform watchdog happy: on this firmware a plain
+  // gBS->Stall () loop holds the picture for 15-30 seconds and then the APSS watchdog
+  // bites, which lands the phone in 900E and looks exactly like a crash. SetWatchdogTimer
+  // (0, ...) both disables it and re-arms it as "disabled", so call it every round.
+  //
+  gST->ConOut->OutputString (gST->ConOut, L"\r\nHACKIOS: BDS reached XnuLoaderMain, holding here\r\n");
+  for (;;) {
+    gBS->SetWatchdogTimer (0, 0, 0, NULL);
+    gBS->Stall (1000000);
+  }
+#endif
+
   // Normally does not return
   StartPayloadLoader ();
 
@@ -324,5 +343,14 @@ XnuLoaderMain ()
   }
 
   // The phone is unattended: always come back to Android.
-  gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+  // gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+  // On this firmware that call does not come back as a reset: it leaves the SoC in
+  // 900E and takes the panel with it, so whatever the payload and this log printed is
+  // gone. Hold here instead, the way BootManager does when it has nowhere to boot.
+  for (;;) {
+    gBS->SetWatchdogTimer (0, 0, 0, NULL);
+    gBS->Stall (1000000);
+  }
+
+  CpuDeadLoop ();
 }

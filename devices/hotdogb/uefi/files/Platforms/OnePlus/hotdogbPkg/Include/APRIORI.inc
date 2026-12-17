@@ -50,7 +50,7 @@ APRIORI DXE {
   INF Binaries/hotdogb/QcomPkg/Drivers/PmicDxe/PmicDxeLa.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/ButtonsDxe/ButtonsDxe.inf
 
-  INF Binaries/hotdogb/QcomPkg/Drivers/PILDxe/PILDxe.inf
+  # INF Binaries/hotdogb/QcomPkg/Drivers/PILDxe/PILDxe.inf  # HakiOS: no storage, PIL panics on UFS
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
   INF Binaries/hotdogb/QcomPkg/Drivers/CPRDxe/CPRDxe.inf
 !endif
@@ -80,7 +80,7 @@ APRIORI DXE {
   INF Binaries/hotdogb/QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/TsensDxe/TsensDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/LimitsDxe/LimitsDxe.inf
-  INF Binaries/hotdogb/QcomPkg/Drivers/GpiDxe/GpiDxe.inf
+  # INF Binaries/hotdogb/QcomPkg/Drivers/GpiDxe/GpiDxe.inf  # HakiOS: same panic family as PILDxe (fwload from storage)
   INF Binaries/hotdogb/QcomPkg/Drivers/HashDxe/HashDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/CipherDxe/CipherDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/RNGDxe/RngDxe.inf
@@ -90,7 +90,7 @@ APRIORI DXE {
   INF MdeModulePkg/Universal/Console/ConSplitterDxe/ConSplitterDxe.inf
 
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
-  INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf
+  # INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf  # its panel init faults in DXE; GOP comes from SimpleFbDxe
 !else
   INF SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 !endif
