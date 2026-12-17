@@ -54,6 +54,10 @@ jobs:
           cp port/devices/hotdogb/hakios/board.dts hakios/arch/arm64/boot/dts/hotdogb/
           cp port/devices/hotdogb/hakios/soc.dtsi hakios/arch/arm64/boot/dts/hotdogb/
           cp port/devices/hotdogb/hakios/README.md hakios/arch/arm64/boot/dts/hotdogb/ 2>/dev/null || true
+          # The loader's HakiOS banner prints this board's name (board.dts description), not
+          # upstream's reference phone (POCO X5 Pro); the loader builds straight from this tree.
+          python3 port/devices/hotdogb/hakios/banner.py \
+            hakios/arch/arm64/boot/src/console.c port/devices/hotdogb/hakios/board.dts
           cd hakios && python3 tools/boards.py check || true
 
       # The kernel is built from the assembled tree ($XNU_SRC = Apple's release + kernel/overlay +
