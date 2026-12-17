@@ -50,7 +50,7 @@
   INF Binaries/hotdogb/QcomPkg/Drivers/ClockDxe/ClockDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/HWIODxe/HWIODxe.inf
-  # INF Binaries/hotdogb/QcomPkg/Drivers/GpiDxe/GpiDxe.inf  # HakiOS: same panic family as PILDxe (fwload from storage)
+  INF Binaries/hotdogb/QcomPkg/Drivers/GpiDxe/GpiDxe.inf  # HakiOS: fwload reads storage; kept disabled while uefiplat.cfg was missing (no UFS)
   INF Binaries/hotdogb/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/SPMIDxe/SPMIDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/SdccDxe/SdccDxe.inf
@@ -88,5 +88,5 @@
 
   INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
 
-  # INF Binaries/hotdogb/QcomPkg/Drivers/PILDxe/PILDxe.inf  # HakiOS: no storage, PIL panics on UFS
+  INF Binaries/hotdogb/QcomPkg/Drivers/PILDxe/PILDxe.inf  # HakiOS: PIL reads pil-abl over UFS; kept disabled while uefiplat.cfg was missing
   INF Binaries/hotdogb/QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf

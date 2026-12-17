@@ -50,7 +50,7 @@ APRIORI DXE {
   INF Binaries/hotdogb/QcomPkg/Drivers/PmicDxe/PmicDxeLa.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/ButtonsDxe/ButtonsDxe.inf
 
-  # INF Binaries/hotdogb/QcomPkg/Drivers/PILDxe/PILDxe.inf  # HakiOS: no storage, PIL panics on UFS
+  INF Binaries/hotdogb/QcomPkg/Drivers/PILDxe/PILDxe.inf  # HakiOS: PIL reads pil-abl over UFS; kept disabled while uefiplat.cfg was missing
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
   INF Binaries/hotdogb/QcomPkg/Drivers/CPRDxe/CPRDxe.inf
 !endif
@@ -80,7 +80,7 @@ APRIORI DXE {
   INF Binaries/hotdogb/QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/TsensDxe/TsensDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/LimitsDxe/LimitsDxe.inf
-  # INF Binaries/hotdogb/QcomPkg/Drivers/GpiDxe/GpiDxe.inf  # HakiOS: same panic family as PILDxe (fwload from storage)
+  INF Binaries/hotdogb/QcomPkg/Drivers/GpiDxe/GpiDxe.inf  # HakiOS: fwload reads storage; kept disabled while uefiplat.cfg was missing (no UFS)
   INF Binaries/hotdogb/QcomPkg/Drivers/HashDxe/HashDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/CipherDxe/CipherDxe.inf
   INF Binaries/hotdogb/QcomPkg/Drivers/RNGDxe/RngDxe.inf
