@@ -101,6 +101,10 @@ if len(b) < 64 or b[56:60] != b"ARMd":
 at, size = struct.unpack_from("<QQ", b, 8)
 if (at, size) != (0x9FC00000, 0x300000):
     raise SystemExit("apply: BootShim.bin puts the UEFI at %#x, %#x bytes" % (at, size))
+# build_uefi.py rebuilds this with `make`; the Makefile overlay defaults
+# PAYLOAD_BASE, and without it the XNUP copy (movz w3, #0x4E58) is missing.
+if b"\x03\xcb\x89\x52" not in b:
+    raise SystemExit("apply: BootShim.bin has no XNUP payload copy (PAYLOAD_BASE unset)")
 print("apply: BootShim.bin %d bytes, UEFI at %#x, %#x bytes" % (len(b), at, size))
 PY
 
