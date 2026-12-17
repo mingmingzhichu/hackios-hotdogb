@@ -48,6 +48,17 @@ jobs:
           path: hakios
           fetch-depth: 1
 
+      - name: Apply the WCN3990/MPSS Wi-Fi port
+        run: |
+          # New files first (kernel/lx/ath10k-port: the ath10k LinuxKPI port, SAE and the lx layer;
+          # tools/mk-ath10k.py: its build), then the patch to the files the kernel already has
+          # (drivers/board/wifi.c's MPSS/ICNSS steps and ath10k bridge, lx.c's radio-powered and
+          # SM8150 SPI base, Apple80211 WPA3, the board feature wifi-wcn3990, kernel/build.sh).
+          cp -a port/devices/hotdogb/hakios/wcn3990/kernel/lx/ath10k-port hakios/kernel/lx/
+          cp port/devices/hotdogb/hakios/wcn3990/tools/mk-ath10k.py hakios/tools/
+          chmod +x hakios/tools/mk-ath10k.py
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/wcn3990/wcn3990-wifi.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb

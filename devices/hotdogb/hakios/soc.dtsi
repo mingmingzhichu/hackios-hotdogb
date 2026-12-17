@@ -22,6 +22,20 @@
 		dsi0 = <0x0ae96000>;            // the first DSI controller (cell-index 0), reg "dsi_ctrl"
 	};
 
+	// The SoC's own pins, for every driver that touches a TLMM GPIO (Wi-Fi's MPSS bring-up reads them).
+	pins {
+		tlmm = <0x03100000>;            // pinctrl@3100000 (qcom,sm8150-pinctrl), its first reg's start
+	};
+
+	// The way to the SoC's other processors (qcom,smem / qcom,aoss-qmp / IPCC), for Wi-Fi's MPSS.
+	ipc {
+		aoss = <0x0c300000>;            // power-management@c300000 (qcom,sm8150-aoss-qmp)
+		ipcc = <0x00408000>;            // SM8150's IPCC (not used by the MPSS path, which rings APCS)
+		smem = <0x86000000>;            // reserved-memory memory@86000000 (qcom,smem memory-region), 2 MB
+		smem-size = <0x00200000>;
+		smem-lock = <0x01f43000>;       // hwlock@1f40000 (qcom,tcsr-mutex), the lock block at +0x3000
+	};
+
 	// The PMIC arbiter (qcom,spmi-pmic-arb), by its reg-names: for the features "buttons-pmic",
 	// "torch-pm8350c" and "camera-sm7325".
 	spmi {
@@ -45,6 +59,7 @@
 	// (the speakers' audio path, the cameras, Wi-Fi). The GPU's own is in adreno { }.
 	smmu {
 		apps = <0x15000000>;            // apps_smmu (the vendor's apps-smmu@15000000; Linux's iommu@15000000)
+		wifi-stream = <0x640 0x1>;      // wifi@18800000 iommus = <&apps_smmu 0x640 0x1>
 	};
 
 	// Temperature, for a board's thermal { }.

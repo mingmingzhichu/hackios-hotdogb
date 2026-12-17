@@ -7,9 +7,10 @@
 	description = "OnePlus 7T";
 	soc = "sm8150";
 
-	// Listed: the SoC file already has what each needs (cpufreq { }, rpmh { }, spmi { }) and the keys
-	// above. They stay off until booted with cpufreq=1 / ddr=1 / buttons=1 (Documentation/boot-args.md).
-	features = "cpufreq-epss", "ddr-rpmh", "buttons-pmic";
+	// Listed: the SoC file already has what each needs (cpufreq { }, rpmh { }, spmi { }, ipc { }, pins { },
+	// smmu { } wifi-stream) and the keys above. They stay off until booted with cpufreq=1 / ddr=1 /
+	// buttons=1 / wifi=1 (Documentation/boot-args.md).
+	features = "cpufreq-epss", "ddr-rpmh", "buttons-pmic", "wifi-wcn3990";
 
 	backlight {
 		type = "soft";
@@ -34,6 +35,14 @@
 	// Its UEFI, as arch/arm64/boot/mkboot.py packs it for `fastboot boot`. The three files live in
 	// firmware/hotdogb/uefi/ (never published): FD from Mu-Silicium's hotdogbPkg, BootShim built for the
 	// same memory map, and the phone's own device tree.
+	// The WCN3990 radio: its firmware (modem.mdt + segments, wlanmdsp.mbn, firmware-5.bin) runs on the MPSS,
+	// whose reserved memory is memory@8dc00000 (0xa000000) in the phone's device tree.
+	wifi {
+		radio-model = <2>;
+		dsp-memory = <0x8dc00000>;
+		dsp-memory-size = <0x0a000000>;
+	};
+
 	loader {
 		// The firmware's Display Reserved window: the 24 MB at 0x9C000000 that MemoryMapLib.c hands the
 		// display driver, the same address raphael's port reports. What the loader prints at start
