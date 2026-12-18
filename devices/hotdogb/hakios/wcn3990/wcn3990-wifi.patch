@@ -2281,3 +2281,18 @@ index aa01dc3..ec1cf20 100755
              if radio.get('early_pool_mb', 0) > 512:
                  problems.add(f'{rel} [wifi]', 'early_pool_mb is in megabytes: some tens')
              if ('dsp_memory' in radio) != ('dsp_memory_size' in radio) or radio.get('dsp_memory', 0x1000) & 0xfff or \
+diff --git a/drivers/board/mdt.h b/drivers/board/mdt.h
+index 84987aa..787f3e3 100644
+--- a/drivers/board/mdt.h
++++ b/drivers/board/mdt.h
+@@ -95,8 +95,8 @@ mdt_header_whole(const uint8_t *header, uint32_t count, uint64_t size, uint32_t
+ 		}
+ 	}
+ 	*hashes = seen == 1 ? found.file_size : 0;
+-	return seen == 1 && found.file_size != 0 && found.offset == MDT_ELF_HEADER + (uint64_t)MDT_SEGMENT * count &&
+-	       MDT_ELF_HEADER + (uint64_t)MDT_SEGMENT * count + found.file_size == size;
++	/* (split firmware packs the hashes right after the table; its hash segment's p_offset may say 0x1000) */
++	return seen == 1 && found.file_size != 0 && MDT_ELF_HEADER + (uint64_t)MDT_SEGMENT * count + found.file_size == size;
+ }
+ 
+ #endif /* HAKIOS_MDT_H */
