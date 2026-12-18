@@ -59,6 +59,14 @@ jobs:
           chmod +x hakios/tools/mk-ath10k.py
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/wcn3990/wcn3990-wifi.patch"
 
+      - name: Apply the Synaptics RMI4 touch driver
+        run: |
+          # The OnePlus 7T's Synaptics S3706 on i2c@c80000 (touch-i2c in board.dts): its own
+          # driver (copied in) and the patches that wire it into board.h/Kconfig/drivers.c,
+          # loader_return's quiesce list, the XNU build file list and tools/boards.py.
+          cp port/devices/hotdogb/hakios/touch/synaptics.c hakios/drivers/board/
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/touch/touch-synaptics.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb

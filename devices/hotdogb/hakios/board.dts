@@ -9,8 +9,8 @@
 
 	// Listed: the SoC file already has what each needs (cpufreq { }, rpmh { }, spmi { }, ipc { }, pins { },
 	// smmu { } wifi-stream) and the keys above. They stay off until booted with cpufreq=1 / ddr=1 /
-	// buttons=1 / wifi=1 (Documentation/boot-args.md).
-	features = "cpufreq-epss", "ddr-rpmh", "buttons-pmic", "wifi-wcn3990";
+	// buttons=1 / wifi=1 / touchscreen=1 (Documentation/boot-args.md).
+	features = "cpufreq-epss", "ddr-rpmh", "buttons-pmic", "wifi-wcn3990", "touch-synaptics";
 
 	backlight {
 		type = "soft";
@@ -41,6 +41,23 @@
 		radio-model = <2>;
 		dsp-memory = <0x8dc00000>;
 		dsp-memory-size = <0x0a000000>;
+	};
+
+	// The Synaptics S3706 RMI4 touch controller on qupv3_se17_i2c (i2c@c80000, the pins of its qup17
+	// pinctrl state): interrupt gpio122, reset gpio80 (OnePlus' Android 10 hotdogb.dtsi), 1.8 V rail
+	// switched by gpio119 (tp_1v8), analog vdd from PM8150's LDO17 (ldoa17, 2.856 V), address 0x20.
+	// Mode 3 (2.8 V) and the coordinates are the phone's: display 1079 x 2399.
+	touch-i2c {
+		sda = <55>;
+		scl = <56>;
+		interrupt = <122>;
+		reset = <80>;
+		address = <0x20>;
+		contacts = <10>;
+		coordinates = <1079 2399>;
+		analog-supply = "ldoa17";
+		analog-millivolts = <2856>;
+		analog-enable = <119>;
 	};
 
 	loader {

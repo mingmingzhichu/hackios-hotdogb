@@ -1,0 +1,143 @@
+diff --git a/arch/arm64/kernel/loader_return.c b/arch/arm64/kernel/loader_return.c
+--- a/arch/arm64/kernel/loader_return.c
++++ b/arch/arm64/kernel/loader_return.c
+@@ -60,6 +60,7 @@
+ extern void hakios_goodix_quiesce(void);
+ extern void hakios_fts_quiesce(void);
+ extern void hakios_ft5x06_quiesce(void);
++extern void hakios_synaptics_quiesce(void);
+ extern void hakios_torch_quiesce(void);
+ extern void hakios_bt_wcn6750_quiesce(void);
+ extern void hakios_backlight_quiesce(void);
+@@ -627,6 +628,7 @@
+ 	hakios_goodix_quiesce();       /* the Goodix touch controller's polling stopped, the chip powered down, if it was powered up */
+ 	hakios_fts_quiesce();          /* the FocalTech touch controller's polling stopped and the chip powered off, likewise */
+ 	hakios_ft5x06_quiesce();       /* ... and the one on I2C, its bus's pins given back as they were found */
++	hakios_synaptics_quiesce();    /* ... and the Synaptics RMI4 one on I2C. */
+ 	hakios_torch_quiesce();        /* the flashlight off, if it was lit */
+ 	hakios_backlight_quiesce();     /* the panel's light back where the loader expects it */
+ 	hakios_display_quiesce();       /* the panel back on the firmware's framebuffer, the frame on it copied there (flipping) */
+diff --git a/drivers/board/Kconfig b/drivers/board/Kconfig
+--- a/drivers/board/Kconfig
++++ b/drivers/board/Kconfig
+@@ -201,6 +201,15 @@
+ 	  A FocalTech controller of the FT5x06 register family (FT5x06, FT5x46, FT6x36 ...) on two of the SoC's pins as
+ 	  I2C, driven by hand (board/ft5x06.c, the board's "touch-ft5x06" and touch-i2c { }). No firmware is uploaded.
+ 
++config TOUCH_SYNAPTICS
++	bool "Synaptics RMI4 touch screens on I2C"
++	default y
++	select QCOM_TLMM
++	select QCOM_RPMH
++	help
++	  A Synaptics RMI4 controller (function 12 2D sensor, S3706 family) on two of the SoC's pins as I2C
++	  (board/synaptics.c, the board's "touch-synaptics" and touch-i2c { }). No firmware is uploaded.
++
+ config ADRENO_A6XX
+ 	bool "Adreno 6xx GPU (A660 family): started, and Metal's device for Darwin"
+ 	default y
+diff --git a/drivers/board/board.h b/drivers/board/board.h
+--- a/drivers/board/board.h
++++ b/drivers/board/board.h
+@@ -69,6 +69,8 @@
+ 	                                         * as redwood has it (board/bt_wcn6750.c, board/bt_host.c) */
+ 	HAKIOS_HAS_CPUFREQ_SCMI = 1u << 16,     /* CPU performance queries via SCMI */
+ 	HAKIOS_HAS_WIFI_WCN3990    = 1u << 23,  /* a WCN3990 radio through MPSS/ICNSS and Linux ath10k (board/wifi.c) */
++	HAKIOS_HAS_TOUCH_SYNAPTICS = 1u << 24,  /* a Synaptics RMI4 touch controller on I2C, wired as touch-i2c { } says
++	                                         * (board/synaptics.c) */
+ };
+ 
+ /* how the panel's light is set (bsd/dev/board/backlight.c) */
+diff --git a/drivers/board/drivers.c b/drivers/board/drivers.c
+--- a/drivers/board/drivers.c
++++ b/drivers/board/drivers.c
+@@ -45,6 +45,12 @@
+ 			hakios_fts_init();
+ 		} else {
+ 			hakios_say("touch: this board's FocalTech FT3658U has no driver in this kernel (CONFIG_TOUCH_FTS)\n");
++		}
++	} else if (hakios_board_has(HAKIOS_HAS_TOUCH_SYNAPTICS)) {
++		if (CONFIG_TOUCH_SYNAPTICS) {
++			hakios_synaptics_init();
++		} else {
++			hakios_say("touch: this board's Synaptics RMI4 touch screen has no driver in this kernel (CONFIG_TOUCH_SYNAPTICS)\n");
+ 		}
+ 	} else if (hakios_board_has(HAKIOS_HAS_TOUCH_FT5X06)) {
+ 		if (CONFIG_TOUCH_FT5X06) {
+diff --git a/include/board/input.h b/include/board/input.h
+--- a/include/board/input.h
++++ b/include/board/input.h
+@@ -68,6 +68,8 @@
+ void hakios_fts_init(void);             /* touchscreen=1: FocalTech FT3658U (feature touch-ft3658u) */
+ void hakios_ft5x06_init(void);          /* touchscreen=1: a FocalTech FT5x06-family controller on I2C (feature touch-ft5x06) */
+ void hakios_ft5x06_quiesce(void);       /* its polling stopped, the chip powered off: at the run's end and on a panic's way out */
++void hakios_synaptics_init(void);       /* touchscreen=1: a Synaptics RMI4 controller on I2C (feature touch-synaptics) */
++void hakios_synaptics_quiesce(void);    /* its polling stopped, the chip powered off: at the run's end and on a panic's way out */
+ void hakios_goodix_init(void);         /* boot-arg touchscreen=1: the phone's Goodix or FocalTech touch screen */
+ void hakios_goodix_quiesce(void);      /* its polling stopped, the chip powered down: at the run's end and on a panic's way out */
+ void hakios_buttons_init(void);        /* boot-arg buttons=1: the phone's power and volume keys */
+diff --git a/kernel/patches/0001-build.patch b/kernel/patches/0001-build.patch
+--- a/kernel/patches/0001-build.patch
++++ b/kernel/patches/0001-build.patch
+@@ -82,7 +82,7 @@
+ diff --git a/bsd/conf/files b/bsd/conf/files
+ --- a/bsd/conf/files
+ +++ b/bsd/conf/files
+-@@ -108,6 +108,61 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
++@@ -108,6 +108,62 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
+  bsd/dev/unix_startup.c			standard
+  
+  bsd/dev/monotonic.c         optional config_cpu_counters
+@@ -100,6 +100,7 @@
+ +bsd/dev/board/fastrpc.c	standard
+ +bsd/dev/board/fts.c	standard
+ +bsd/dev/board/ft5x06.c	standard
+++bsd/dev/board/synaptics.c	standard
+ +bsd/dev/board/cputop.c	standard
+ +bsd/dev/board/buttons.c	standard
+ +bsd/dev/board/rtc.c	standard
+diff --git a/tools/boards.py b/tools/boards.py
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -193,6 +193,7 @@
+                  # for a part's supply, and give a device its addresses in the SMMU
+                  'touch-goodix': ('pins', 'clocks', 'rpmh'), 'touch-ft3658u': ('pins', 'clocks', 'rpmh'),
+                  'touch-ft5x06': ('pins',),      # (and rpmh, if its touch_i2c names a supply: feature_needs())
++                 'touch-synaptics': ('pins', 'rpmh'),
+                  'speaker-aw88261': ('pins', 'clocks', 'rpmh', 'smmu'), 'haptic-aw86927': ('pins',),
+                  'imu-lsm6dso': ('pins',), 'imu-bmi160': ('pins',),
+                  'adsp': ('rpmh', 'ipc'), 'wifi-wcn6750': ('rpmh', 'pins', 'spmi', 'ipc', 'smmu'),
+@@ -218,6 +219,7 @@
+     'touch-goodix': 'touchscreen=1',
+     'touch-ft3658u': 'touchscreen=1',
+     'touch-ft5x06': 'touchscreen=-1 looks; touchscreen=1',
++    'touch-synaptics': 'touchscreen=-1 looks; touchscreen=1',
+     'speaker-aw88261': 'speaker_probe=N looks; sound=N with adsp=1',
+     'haptic-aw86927': 'haptic=N',
+     'imu-lsm6dso': 'sensors=1 looks; sensors=2 follows the orientation',
+@@ -235,12 +237,12 @@
+ # ... and of the board's own file
+ FEATURE_NEEDS_OF_BOARD = {'bluetooth-wcn-uart': 'bluetooth', 'gpu-a660': 'gpu', 'adsp': 'adsp', 'buttons-pmic': 'buttons', 'torch-pm8350c': 'torch',
+                           'haptic-aw86927': 'haptic', 'speaker-aw88261': 'speaker', 'mic-wcd938x': 'mic', 'touch-goodix': 'touch',
+-                          'touch-ft3658u': 'touch', 'touch-ft5x06': 'touch_i2c', 'camera-sm7325': 'camera', 'imu-lsm6dso': 'imu',
++                          'touch-ft3658u': 'touch', 'touch-ft5x06': 'touch_i2c', 'touch-synaptics': 'touch_i2c', 'camera-sm7325': 'camera', 'imu-lsm6dso': 'imu',
+                           'imu-bmi160': 'imu', 'bluetooth-wcn6750': 'bt_wcn6750', 'wifi-wcn3990': 'wifi'}
+ # ... and what a controller's driver uses of [touch] beyond what every one needs
+ TOUCH_NEEDS = {'touch-goodix': ('analog_enable', 'vendor_pins', 'coordinates'), 'touch-ft3658u': ('analog_supply',)}
+ # the touch controllers' drivers, each a feature: a board has one controller (board/drivers.c starts one)
+-TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-ft5x06')
++TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-ft5x06', 'touch-synaptics')
+ # what a chip of the FT5x06 family can say (board/ft5x06_report.h): so many fingers, coordinates of 12 bits; and the
+ # analog supply its data sheets allow, 2.6 to 3.6 V
+ FT5X06_CONTACTS, FT5X06_COORDINATE_MAX, FT5X06_ANALOG_MV = 10, 0xfff, (2600, 3600)
+@@ -342,8 +344,8 @@
+     if isinstance(touch, dict) and any(key not in touch for key in TOUCH_NEEDS.get(feature, ())):
+         needs.append(' and '.join(key for key in TOUCH_NEEDS[feature] if key not in touch) + ' in [touch] of the board file')
+     wired = board.get('touch_i2c')
+-    if feature == 'touch-ft5x06' and isinstance(wired, dict) and ('io_supply' in wired or 'analog_supply' in wired) and \
+-            'rpmh' not in soc:
++    if feature in ('touch-ft5x06', 'touch-synaptics') and isinstance(wired, dict) and \
++            ('io_supply' in wired or 'analog_supply' in wired) and 'rpmh' not in soc:
+         needs.append(f'[rpmh] in {soc_file} (its [touch_i2c] names a supply, which is asked of RPMh)')
+     spmi, display = soc.get('spmi'), soc.get('display')
+     if feature in WRITES_TO_PMIC and isinstance(spmi, dict) and 'channels' not in spmi:
