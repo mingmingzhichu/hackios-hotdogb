@@ -22,9 +22,15 @@
 		dsi0 = <0x0ae96000>;            // the first DSI controller (cell-index 0), reg "dsi_ctrl"
 	};
 
-	// The SoC's own pins, for every driver that touches a TLMM GPIO (Wi-Fi's MPSS bring-up reads them).
+	// The SoC's own pins, for every driver that touches a TLMM GPIO (the touch screen, Wi-Fi's MPSS bring-up).
+	// SM8150's TLMM is four tiles of 0x300000 each -- west 0x03100000, east 0x03500000, north 0x03900000,
+	// south 0x03d00000 -- and each GPIO's registers sit at 0x1000 * pin from the base of the tile that owns it
+	// (pinctrl-sm8150.c: .tile = SOUTH, .ctl_reg = 0x1000 * id). hotdogb's touch pins (55, 56, 80, 119, 122)
+	// are all in the SOUTH tile, so that is the tile the drivers' pins { } must be given: reading the same
+	// offsets from the west tile returned 0, and the first write there (gpio80 reset / gpio55 SDA) reset the
+	// phone into crashdump (900E) instead of touching the pin.
 	pins {
-		tlmm = <0x03100000>;            // pinctrl@3100000 (qcom,sm8150-pinctrl), its first reg's start
+		tlmm = <0x03d00000>;            // pinctrl@3100000 tile "south" (0x300000 at 0x03d00000); 0x1000 * pin within it
 	};
 
 	// The way to the SoC's other processors (qcom,smem / qcom,aoss-qmp / IPCC), for Wi-Fi's MPSS.
