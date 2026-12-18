@@ -232,23 +232,9 @@ index 3292fbf..ff1ea0b 100644
 +
  #endif /* _HAKIOS_SCM_H */
 diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
-index 2093b9e..07574ec 100644
 --- a/drivers/board/wifi.c
 +++ b/drivers/board/wifi.c
-@@ -150,7 +150,11 @@
-  * Addresses are from the phone's own device tree ("dt:" below: qcom,wpss@8a00000,
-  * qcom,smp2p-wpss, qcom,glink/wpss, qcom,ipcc@408000, power-controller@c300000, rsc@18200000,
-  * qcom,wcn6750, reserved-memory), layouts from Linux, where SC7280 is this SoC:
-- * drivers/soc/qcom/{smem,smp2p,qcom_aoss,rpmh-rsc,cmd-db,mdt_loader}.c,
-+ * drivers/soc/qcom/{
-+	if (wifi_icnss() && icnss_mac_valid) {
-+		memcpy(address, icnss_mac, sizeof(icnss_mac));
-+		return true;
-+	}smem,smp2p,qcom_aoss,rpmh-rsc,cmd-db,mdt_loader}.c,
-  * drivers/mailbox/qcom-ipcc.c, drivers/remoteproc/qcom_q6v5{,_pas}.c,
-  * drivers/firmware/qcom_scm{,-smc}.c, drivers/spmi/spmi-pmic-arb.c,
-  * drivers/regulator/qcom_spmi-regulator.c, drivers/pinctrl/qcom/pinctrl-msm.c.
-@@ -166,6 +170,7 @@
+@@ -166,6 +166,7 @@
  #include <pexpert/pexpert.h>
  #include <sys/errno.h>
  #include <sys/board/input.h>
@@ -256,7 +242,21 @@ index 2093b9e..07574ec 100644
  #include <sys/board/qrtr.h>
  #include <sys/board/sta.h>
  #include <sys/stat.h>
-@@ -190,8 +195,16 @@ static LCK_GRP_DECLARE(wifi_lock_group, "hakios-wifi");
+@@ -180,6 +181,13 @@
+ #include "board.h"
+ #include "time.h"
+ 
++/* Until every write to memory so far has been carried out ("dsb sy": board/cache.h). */
++static void
++settle(void)
++{
++	hakios_barrier();
++}
++
+ static LCK_GRP_DECLARE(wifi_lock_group, "hakios-wifi");
+ 
+ /*
+@@ -190,8 +198,16 @@
   */
  extern lck_mtx_t hakios_aop_mailbox_lock, hakios_smem_alloc_lock, hakios_rsc_lock, hakios_smmu_lock;
  
@@ -273,7 +273,7 @@ index 2093b9e..07574ec 100644
  static uint32_t new_from;               /* the first of the steps that have not been seen to work: they wait */
  static char last_write[96] = "nothing written";
  
-@@ -353,6 +366,7 @@ hakios_wifi_option(const char *name)
+@@ -353,6 +369,7 @@
  	if (PE_parse_boot_argn(name, &value, sizeof(value))) {
  		return value;
  	}
@@ -281,7 +281,7 @@ index 2093b9e..07574ec 100644
  	for (unsigned i = 0; whole && i < sizeof(stands_for) / sizeof(stands_for[0]); i++) {
  		if (strcmp(name, stands_for[i].name) == 0) {
  			return stands_for[i].value;
-@@ -437,16 +451,14 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
+@@ -437,16 +454,14 @@
  #define SMEM_PHYS               ((unsigned long)hakios_board()->ipc.smem)       /* the SoC file's ipc { } */
  #define SMEM_SIZE               (hakios_board()->ipc.smem_size)
  #define SMEM_US                 0
@@ -300,7 +300,7 @@ index 2093b9e..07574ec 100644
  
  static const volatile uint8_t *smem;
  
-@@ -633,7 +645,7 @@ step_smem(void)
+@@ -633,7 +648,7 @@
  			    entry.host0, entry.host1, SMEM_PHYS + entry.offset, entry.size, entry.flags, entry.cacheline);
  		}
  	}
@@ -309,7 +309,7 @@ index 2093b9e..07574ec 100644
  	show_partition("everybody (the global one)", SMEM_GLOBAL, SMEM_GLOBAL);
  
  	at = smem_item(ITEM_SMP2P_OURS, &size);
-@@ -846,6 +858,84 @@ step_rpmh(void)
+@@ -846,6 +861,84 @@
  	return true;
  }
  
@@ -394,7 +394,7 @@ index 2093b9e..07574ec 100644
  /* ---- step 4: the supplies themselves ------------------------------------------------------------------- */
  
  /*
-@@ -1024,7 +1114,8 @@ step_pins(void)
+@@ -1024,7 +1117,8 @@
  
  /* ---- step 6: the firmware ------------------------------------------------------------------------------ */
  
@@ -404,7 +404,7 @@ index 2093b9e..07574ec 100644
  #define WPSS_MEMORY             (hakios_board()->wifi.dsp_memory)       /* dt: the reserved memory the DSP's node points at; */
  #define WPSS_MEMORY_SIZE        (hakios_board()->wifi.dsp_memory_size)  /* the board's wifi { } */
  
-@@ -1053,7 +1144,7 @@ image_file(const char *name, uint64_t *size)
+@@ -1053,7 +1147,7 @@
   * where the memory reserved for the DSP is, which on this phone is where they say they are.
   */
  #include "mdt.h"                    /* the header file and its segments, checked */
@@ -413,7 +413,7 @@ index 2093b9e..07574ec 100644
  
  static struct {
  	const uint8_t *header;
-@@ -1074,16 +1165,18 @@ step_firmware(void)
+@@ -1074,16 +1168,18 @@
  	const uint8_t *header;
  	uint64_t size = 0, files = 0;
  	uint32_t count, hashes = 0, lowest = ~0u, highest = 0;
@@ -434,7 +434,7 @@ index 2093b9e..07574ec 100644
  		    size > 0 ? header[0] : 0, size > 1 ? header[1] : 0, size > 2 ? header[2] : 0, size > 3 ? header[3] : 0);
  		return false;
  	}
-@@ -1113,7 +1206,7 @@ step_firmware(void)
+@@ -1113,7 +1209,7 @@
  		if (segment.file_size != 0) {
  			uint64_t file_size = 0;
  
@@ -443,7 +443,7 @@ index 2093b9e..07574ec 100644
  			image.segment[image.segments].file = image_file(name, &file_size);
  			if (image.segment[image.segments].file == NULL) {
  				return false;
-@@ -1163,6 +1256,15 @@ mailbox_wait(uint32_t offset, uint32_t value, uint32_t ms)
+@@ -1163,6 +1259,15 @@
  static void
  ring(uint32_t client, uint32_t signal, const char *whose)
  {
@@ -459,7 +459,7 @@ index 2093b9e..07574ec 100644
  	put(&ipcc, whose, IPCC_SEND, client << 16 | signal);
  }
  
-@@ -1182,6 +1284,7 @@ static struct {
+@@ -1182,6 +1287,7 @@
  static void
  doorbells(void)
  {
@@ -467,7 +467,7 @@ index 2093b9e..07574ec 100644
  	for (unsigned i = 0; i < 8; i++) {
  		uint32_t who = rd(ipcc.base + IPCC_RECEIVED);
  
-@@ -1274,7 +1377,7 @@ step_mailbox_open_locked(void)
+@@ -1274,7 +1380,7 @@
  		ring(IPCC_AOP, 0, "the always-on processor's doorbell");
  		return false;
  	}
@@ -476,7 +476,7 @@ index 2093b9e..07574ec 100644
  	our_box = box;
  	return true;
  }
-@@ -1318,7 +1421,7 @@ mailbox_send_locked(const char *text)
+@@ -1318,7 +1424,7 @@
  	}
  	wr(aoss.base + our_box, QMP_MESSAGE);
  	(void)rd(aoss.base + our_box);
@@ -485,7 +485,7 @@ index 2093b9e..07574ec 100644
  	if (!mailbox_wait(our_box, 0, 1000)) {
  		printf("wifi: %u: THE ALWAYS-ON PROCESSOR DOES NOT TAKE THE MESSAGE within a second; it is taken back\n", step);
  		wr(aoss.base + our_box, 0);
-@@ -1328,6 +1431,15 @@ mailbox_send_locked(const char *text)
+@@ -1328,6 +1434,15 @@
  	return true;
  }
  
@@ -501,7 +501,7 @@ index 2093b9e..07574ec 100644
  /* ---- SMP2P, our half ----------------------------------------------------------------------------------- */
  
  /*
-@@ -1343,6 +1455,8 @@ mailbox_send_locked(const char *text)
+@@ -1343,6 +1458,8 @@
  #define DSP_STOP                (1u << 0)       /* of "master-kernel" */
  
  static void glink_reset(void);
@@ -510,7 +510,7 @@ index 2093b9e..07574ec 100644
  static void link_stop(void);
  
  static uint32_t our_item;               /* where our SMP2P item is in the area; 0: not looked for, or not there */
-@@ -1391,7 +1505,7 @@ dsp_listen(const struct smp2p *theirs)
+@@ -1391,7 +1508,7 @@
  		    "its SMP2P doorbell\n", step, theirs->flags, SMEM_PHYS + our_item + SMP2P_AT_FLAGS, smp2p_restart_acked);
  		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
  		hakios_barrier();
@@ -519,7 +519,7 @@ index 2093b9e..07574ec 100644
  	}
  }
  
-@@ -1435,7 +1549,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
+@@ -1435,7 +1552,7 @@
  	hold(true);
  	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
  	hakios_barrier();
@@ -528,7 +528,7 @@ index 2093b9e..07574ec 100644
  	asked = now = now_us();
  	while (now - asked < bound_ms * 1000ull) {
  		if (dsp_words(&theirs) && (dsp_state(&theirs) & (DSP_STOP_ACK | DSP_FATAL))) {
-@@ -1451,7 +1565,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
+@@ -1451,7 +1568,7 @@
  	/* (taken back, as Linux does, before TrustZone is asked) */
  	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
  	hakios_barrier();
@@ -537,7 +537,7 @@ index 2093b9e..07574ec 100644
  	return (state & DSP_STOP_ACK) != 0;
  }
  
-@@ -1466,7 +1580,7 @@ static uint32_t dirty;
+@@ -1466,7 +1583,7 @@
  
  /* One call, as Linux makes these: one that may be preempted. What TrustZone returns: 0 or an error of its own, and a word of answer. */
  static int32_t
@@ -546,7 +546,7 @@ index 2093b9e..07574ec 100644
  {
  	int result;
  
-@@ -1475,7 +1589,7 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
+@@ -1475,7 +1592,7 @@
  	    second, third);
  	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
  	hold(true);
@@ -555,7 +555,7 @@ index 2093b9e..07574ec 100644
  	if (result == SCM_GAVE_UP) {
  		printf("wifi: %u: TrustZone keeps saying the call was interrupted\n", step);
  		return -1;
-@@ -1491,6 +1605,11 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
+@@ -1491,6 +1608,11 @@
   */
  static void radio_space_off(void);
  static void radio_stream_to_fault(void);
@@ -567,7 +567,7 @@ index 2093b9e..07574ec 100644
  
  static bool
  dsp_shutdown(const char *why)
-@@ -1513,7 +1632,7 @@ dsp_shutdown(const char *why)
+@@ -1513,7 +1635,7 @@
  		link_stop();
  	}
  	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
@@ -576,7 +576,7 @@ index 2093b9e..07574ec 100644
  	if (result != 0 || answer != 0) {
  		printf("wifi: %u: TRUSTZONE DOES NOT SHUT THE DSP DOWN: the call returns %d, its answer is %#llx\n", step, result, answer);
  		/* (the radio may still be in mission mode, its receive buffers in memory that is not ours once the run is over: its
-@@ -1524,10 +1643,15 @@ dsp_shutdown(const char *why)
+@@ -1524,10 +1646,15 @@
  		return false;
  	}
  	printf("wifi: %u: THE WI-FI DSP IS SHUT DOWN\n", step);
@@ -594,7 +594,7 @@ index 2093b9e..07574ec 100644
  	/*
  	 * Nobody is left to use the radio's stream. Only after a DSP of ours: with wifi=1 the radio
  	 * is shown its memory before the DSP is started, and the shutdown of an earlier kernel's
-@@ -1554,6 +1678,10 @@ step_header(void)
+@@ -1554,6 +1681,10 @@
  		return false;
  	}
  	if (dsp_words(&words)) {
@@ -605,7 +605,7 @@ index 2093b9e..07574ec 100644
  		/* (see the top of this file: it has run since the phone was started, and may be running) */
  		show_words("the DSP has left words in the shared memory", &words);
  		announce("ask TrustZone to shut down a DSP that a kernel before this one may have left running");
-@@ -1580,7 +1708,7 @@ step_header(void)
+@@ -1580,7 +1711,7 @@
  	/* TrustZone reads memory, not this processor's cache */
  	hakios_cache_flush(page, page + PAGE_SIZE);
  	hakios_barrier();
@@ -614,7 +614,7 @@ index 2093b9e..07574ec 100644
  	if (result != 0 || answer != 0) {
  		printf("wifi: %u: TRUSTZONE DOES NOT TAKE THE HEADER: the call returns %d, its answer is %#llx\n", step, result, answer);
  		return false;
-@@ -1588,7 +1716,7 @@ step_header(void)
+@@ -1588,7 +1719,7 @@
  	printf("wifi: %u: TRUSTZONE ACCEPTS THE WI-FI DSP'S SIGNATURE FROM THIS KERNEL\n", step);
  
  	announce("tell TrustZone where the image will be");
@@ -623,7 +623,7 @@ index 2093b9e..07574ec 100644
  	if (result != 0 || answer != 0) {
  		printf("wifi: %u: TRUSTZONE DOES NOT TAKE THE PLACE: the call returns %d, its answer is %#llx\n", step, result, answer);
  		return false;
-@@ -1649,9 +1777,13 @@ step_image(void)
+@@ -1649,9 +1780,13 @@
  		snprintf(last_write, sizeof(last_write), "step %u wrote a segment of the image at %#x", step,
  		    WPSS_MEMORY + image.segment[s].at);
  		hold(true);
@@ -638,7 +638,7 @@ index 2093b9e..07574ec 100644
  		written += image.segment[s].file_size;
  		cleared += image.segment[s].memory_size - image.segment[s].file_size;
  	}
-@@ -1659,9 +1791,13 @@ step_image(void)
+@@ -1659,9 +1794,13 @@
  	for (unsigned s = 0; s < image.segments; s++) {
  		volatile uint64_t *from = dsp_memory + image.segment[s].at / 8;
  
@@ -653,7 +653,7 @@ index 2093b9e..07574ec 100644
  	}
  	printf("wifi: %u: %llu bytes written and %llu cleared; read back, %llu words of eight bytes differ\n", step, written, cleared,
  	    wrong);
-@@ -1686,33 +1822,34 @@ static struct block smem_lock = { "shared memory's lock", 0, 0x1000 }; /* where:
+@@ -1686,33 +1825,34 @@
  #define LOCK_US                 1u
  
  /* Our item made in the partition, as Linux's qcom_smem_alloc_private() makes one. False, and why said: not made. */
@@ -694,7 +694,7 @@ index 2093b9e..07574ec 100644
  	snprintf(last_write, sizeof(last_write), "step %u took the shared memory's lock", step);
  	hold(true);
  	for (uint32_t ms = 0; ms <= 1000; ms++) {
-@@ -1728,16 +1865,23 @@ our_item_make_locked(uint32_t partition)
+@@ -1728,16 +1868,23 @@
  		return false;
  	}
  	/* under the lock: the partition as it is now, every entry in it from the bottom, and the room left */
@@ -722,7 +722,7 @@ index 2093b9e..07574ec 100644
  		at += sizeof(entry) + entry.padding_header + entry.size;
  	}
  	if (at != header.free_uncached) {
-@@ -1745,14 +1889,14 @@ our_item_make_locked(uint32_t partition)
+@@ -1745,14 +1892,14 @@
  		    "nothing is written\n", step, at, header.free_uncached);
  		goto out;
  	}
@@ -740,7 +740,7 @@ index 2093b9e..07574ec 100644
  	smem_poke(partition + at + 12, 0);
  	hakios_barrier();
  	smem_poke(partition + __offsetof(struct smem_partition, free_uncached), at + need);
-@@ -1769,17 +1913,18 @@ static bool
+@@ -1769,17 +1916,18 @@
  step_our_item(void)
  {
  	static const char *const names[] = { OUR_ENTRY_STOP, OUR_ENTRY_RADIO };
@@ -761,7 +761,7 @@ index 2093b9e..07574ec 100644
  	printf("wifi: %u: its items from the bottom end at +%#x, those from the top begin at +%#x\n", step, header.free_uncached,
  	    header.free_cached);
  	our_item = our_item_find();
-@@ -1788,7 +1933,7 @@ step_our_item(void)
+@@ -1788,7 +1936,7 @@
  		    ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
  	} else {
  		announce("make the item: the SoC's lock for the shared memory (the first access to that block) around it");
@@ -770,7 +770,7 @@ index 2093b9e..07574ec 100644
  			return false;
  		}
  		our_item = our_item_find();
-@@ -1797,12 +1942,11 @@ step_our_item(void)
+@@ -1797,12 +1945,11 @@
  			return false;
  		}
  		printf("wifi: %u: item %u made, at %#lx\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
@@ -786,7 +786,7 @@ index 2093b9e..07574ec 100644
  	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
  	for (uint32_t at = 0; at < sizeof(ours); at += 4) {
  		smem_poke(our_item + at, 0);
-@@ -1810,7 +1954,7 @@ step_our_item(void)
+@@ -1810,7 +1957,7 @@
  	hakios_barrier();
  	smem_poke(our_item, SMP2P_MAGIC);
  	smem_poke(our_item + SMP2P_AT_PROCESSORS, SMEM_US | SMEM_WPSS << 16);
@@ -795,7 +795,7 @@ index 2093b9e..07574ec 100644
  		uint32_t name[4] = { 0 };
  
  		strlcpy((char *)name, names[i], sizeof(name));
-@@ -1818,7 +1962,7 @@ step_our_item(void)
+@@ -1818,7 +1965,7 @@
  			smem_poke(our_item + SMP2P_AT_NAME(i) + 4 * word, name[word]);
  		}
  	}
@@ -804,7 +804,7 @@ index 2093b9e..07574ec 100644
  	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8);
  	hakios_barrier();
  	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
-@@ -1832,7 +1976,9 @@ step_our_item(void)
+@@ -1832,7 +1979,9 @@
  	show_words("our item reads back", &ours);
  
  	announce("see that our two marks in GLINK's descriptor are at zero before the DSP starts");
@@ -814,7 +814,7 @@ index 2093b9e..07574ec 100644
  	return true;
  }
  
-@@ -1880,25 +2026,30 @@ step_start(void)
+@@ -1880,25 +2029,30 @@
  	announce("tell the doorbells that the DSP's rings from before this kernel have been heard and that its SMP2P ring is "
  	    "listened for, tell the always-on processor that the image is loaded, and ask TrustZone to authenticate it and let "
  	    "the DSP out of reset");
@@ -853,7 +853,7 @@ index 2093b9e..07574ec 100644
  		lck_mtx_unlock(&dsp_lock);
  		return false;
  	}
-@@ -2060,6 +2211,32 @@ glink_find(void)
+@@ -2060,6 +2214,32 @@
  	       (uint64_t)glink.theirs + glink.theirs_size <= SMEM_SIZE;
  }
  
@@ -886,7 +886,7 @@ index 2093b9e..07574ec 100644
  /* Our two marks to zero, if they are not: before the DSP starts (see above). */
  static void
  glink_reset(void)
-@@ -2351,7 +2528,7 @@ glink_pump(void)
+@@ -2351,7 +2531,7 @@
  		}
  		case GLINK_READ_NOTIFY:
  			glink_advance(length);
@@ -895,7 +895,7 @@ index 2093b9e..07574ec 100644
  			break;
  		case GLINK_CLOSE:
  			glink_advance(length);
-@@ -2494,7 +2671,8 @@ static struct {
+@@ -2494,7 +2674,8 @@
  	uint32_t service, instance, node, port;
  	bool there;
  } qrtr_servers[64];
@@ -905,7 +905,7 @@ index 2093b9e..07574ec 100644
  static uint32_t qrtr_next_port = QRTR_FIRST_PORT, qrtr_in, qrtr_out, qrtr_hellos;
  static thread_t link_thread_is;
  
-@@ -2597,13 +2775,16 @@ qrtr_control(const struct qrtr_header *header, const struct qrtr_control *contro
+@@ -2597,13 +2778,16 @@
  		qrtr_tell(control->words[0], control->words[1], control->words[2], control->words[3], true);
  		break;
  	case QRTR_DEL_SERVER:
@@ -923,7 +923,7 @@ index 2093b9e..07574ec 100644
  			qrtr_servers[i].there = qrtr_servers[i].there && !gone;
  			lck_mtx_unlock(&qrtr_lock);
  			if (gone) {
-@@ -2653,7 +2834,10 @@ qrtr_input(const uint8_t *data, uint32_t length)
+@@ -2653,7 +2837,10 @@
  	if (header.to_port == QRTR_CONTROL) {
  		struct qrtr_control control = { 0 };
  
@@ -934,7 +934,7 @@ index 2093b9e..07574ec 100644
  		qrtr_control(&header, &control);
  		return;
  	}
-@@ -2767,7 +2951,7 @@ qrtr_close(struct hakios_qrtr_port *port)
+@@ -2767,7 +2954,7 @@
  	if (outside) {
  		lck_mtx_unlock(&qrtr_calling);
  	}
@@ -943,7 +943,7 @@ index 2093b9e..07574ec 100644
  		qrtr_out_packet(QRTR_DEL_CLIENT, gone.words[1], qrtr_peer, QRTR_CONTROL, &gone, sizeof(gone));
  	}
  }
-@@ -2802,6 +2986,9 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
+@@ -2802,6 +2989,9 @@
  		link_wait();
  		doorbells();
  		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
@@ -953,7 +953,7 @@ index 2093b9e..07574ec 100644
  			last = words;
  			dsp_listen(&words);
  			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
-@@ -2874,7 +3061,7 @@ link_stop(void)
+@@ -2874,7 +3064,7 @@
  	lck_mtx_unlock(&glink_lock);
  	lck_mtx_lock(&qrtr_lock);
  	bzero(qrtr_servers, sizeof(qrtr_servers));
@@ -962,7 +962,7 @@ index 2093b9e..07574ec 100644
  	lck_mtx_unlock(&qrtr_lock);
  }
  
-@@ -2967,26 +3154,1034 @@ step_link(void)
+@@ -2967,26 +3157,1036 @@
  
  static uint32_t wlfw_node, wlfw_port;
  static volatile uint32_t wlfw_answer;           /* bytes of an answer received; 0: none */
@@ -1801,10 +1801,12 @@ index 2093b9e..07574ec 100644
 +{
 +	uint64_t size = 0;
 +	char name[32] = { 0 };
-+	/* Xiaomi selects F11 CN/GL using Android's hwversion/hwc, independently of the QMI board ID. */
-+	if (!PE_parse_boot_arg_str("wifi_bdf", name, sizeof(name)) ||
-+	    (strcmp(name, "bd_f11cn.bin") && strcmp(name, "bd_f11gl.bin"))) {
-+		printf("wifi: ICNSS requires this phone's native wifi_bdf=bd_f11cn.bin or bd_f11gl.bin\n"); return false;
++	/* The phone's own board data from fw/ (hotdogb: bdwlan.bin; wifi_bdf= picks another file). */
++	if (!PE_parse_boot_arg_str("wifi_bdf", name, sizeof(name))) {
++		strlcpy(name, "bdwlan.bin", sizeof(name));
++	}
++	if (strchr(name, '/') != NULL) {
++		printf("wifi: wifi_bdf=%s is not a file name in fw/\n", name); return false;
 +	}
 +	const uint8_t *file = image_file(name, &size);
 +	uint8_t *request;
@@ -2000,7 +2002,7 @@ index 2093b9e..07574ec 100644
  /* ---- step 15: the exchange with the Wi-Fi firmware's service ---------------------------------------- */
  
  static const uint8_t *image_file(const char *name, uint64_t *size);
-@@ -2997,8 +4192,6 @@ hakios_wifi_file(const char *name, uint64_t *size)
+@@ -2997,8 +4197,6 @@
  	return image_file(name, size);
  }
  
@@ -2009,7 +2011,7 @@ index 2093b9e..07574ec 100644
  /*
   * With wifi_lx: ath11k itself in place of the stand-in. Its qmi.c has the exchange, core.c asks
   * for mission mode with the configuration ce.c and hal.c work out (the shadow registers), has
-@@ -3078,7 +4271,8 @@ step_driver(uint32_t how)
+@@ -3078,7 +4276,8 @@
  {
  	int error;
  
@@ -2019,7 +2021,7 @@ index 2093b9e..07574ec 100644
  	    "REGISTERS ARE WRITTEN, by ce.c and hal.c: the copy engines' rings (every write is said as it is made)" :
  	    "hand the firmware to ath11k itself: its own exchange up to mission mode; the radio's registers are neither read "
  	    "nor written (wifi_lx=1), and nothing is written but datagrams");
-@@ -3243,6 +4437,10 @@ step_qrtr(void)
+@@ -3243,6 +4442,10 @@
  		return false;
  	}
  	PE_parse_boot_argn("wifi_listen", &seconds, sizeof(seconds));
@@ -2030,7 +2032,7 @@ index 2093b9e..07574ec 100644
  	announce("listen for QRTR on the channel: the DSP's hello is answered with ours, its services are written down; and a "
  	    "port of ours looks the Wi-Fi firmware's service up, as the radio's driver will");
  	port = qrtr_open(wlfw_receive, wlfw_service, NULL);
-@@ -3259,6 +4457,16 @@ step_qrtr(void)
+@@ -3259,6 +4462,16 @@
  	printf("wifi: %u: QRTR: the DSP is node %u; hellos from it %u; datagrams received %u, sent %u; services it has told of: "
  	    "%u; the Wi-Fi firmware's service: %s\n", step, qrtr_peer, qrtr_hellos, qrtr_in, qrtr_out, services, wlfw_port != 0 ?
  	    "THERE" : "NOT THERE");
@@ -2047,7 +2049,7 @@ index 2093b9e..07574ec 100644
  	if (wlfw_port != 0 && PE_parse_boot_argn("wifi_ask", &ask, sizeof(ask)) && ask) {
  		/*
  		 * A question the service answers without having been told anything first? A QMI request is
-@@ -3318,6 +4526,9 @@ smmu_look(void)
+@@ -3318,6 +4531,9 @@
  	scr0 = get(&apps_smmu, "scr0", SMMU_SCR0);
  	idr0 = get(&apps_smmu, "idr0", SMMU_IDR0);
  	idr1 = get(&apps_smmu, "idr1", SMMU_IDR1);
@@ -2057,7 +2059,7 @@ index 2093b9e..07574ec 100644
  	matches = idr0 & 0xff;
  	printf("wifi: 0: the SMMU is %s; %u stream match registers, %u contexts; a stream nobody matches %s\n", scr0 & 1 ? "OFF" : "on",
  	    matches, idr1 & 0xff, scr0 & 1u << 10 ? "faults" : "passes untranslated");
-@@ -3662,6 +4873,22 @@ radio_space_off(void)
+@@ -3662,6 +4878,22 @@
  	radio_space.on = radio_space.left_over = false;
  }
  
@@ -2080,7 +2082,7 @@ index 2093b9e..07574ec 100644
  /*
   * For the driver (board/lx.c): memory of ours that the radio is to see, at the address
   * returned. Without wifi_smmu=2 it has an address and the radio is shown nothing.
-@@ -3778,6 +5005,10 @@ hakios_wifi_dsp_is_up(void)
+@@ -3778,6 +5010,10 @@
  const uint8_t *
  hakios_wifi_driver_file(const char *name, uint64_t *size)
  {
@@ -2091,7 +2093,7 @@ index 2093b9e..07574ec 100644
  	const char *const files[][2] = { { "board.bin", hakios_board()->wifi.board_data }, { "regdb.bin", hakios_board()->wifi.regdb } };
  	const char *last = strrchr(name, '/');
  
-@@ -3800,6 +5031,7 @@ hakios_wifi_driver_file(const char *name, uint64_t *size)
+@@ -3800,6 +5036,7 @@
  bool
  hakios_wifi_radio_address(uint8_t *address)
  {
@@ -2099,7 +2101,7 @@ index 2093b9e..07574ec 100644
  	char text[32] = "";
  	uint8_t bytes[6];
  	unsigned count = 0, digits = 0, value = 0;
-@@ -3969,6 +5201,7 @@ steps_over(uint32_t done)
+@@ -3969,6 +5206,7 @@
  		dsp_shutdown("the steps are over");
  	}
  	if (!dsp_started) {
@@ -2107,7 +2109,7 @@ index 2093b9e..07574ec 100644
  		radio_space_off();              /* (if the DSP could not be shut down in order: all the same) */
  	}
  	lck_mtx_unlock(&dsp_lock);
-@@ -4044,6 +5277,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
+@@ -4044,6 +5282,7 @@
  	}
  	for (unsigned i = 0; i < sizeof(needed) && failed == 0; i++) {
  		step = needed[i];
@@ -2115,7 +2117,7 @@ index 2093b9e..07574ec 100644
  		if (ending) {
  			failed = step;                  /* (the run ends: not a step more) */
  			break;
-@@ -4095,6 +5329,68 @@ hakios_wifi_init(void)
+@@ -4095,6 +5334,68 @@
  		printf("wifi: wifi=%u is not understood: wifi=1 turns the radio on, wifi_step=N goes the first N steps of that\n", on);
  		return;
  	}
