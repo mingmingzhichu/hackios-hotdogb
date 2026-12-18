@@ -109,6 +109,23 @@ def lx_header():
     return h, q
 
 
+def darwin_sdk():
+    # kernel/build.sh exports XNU_SDK_PATH (its symlink tree of Xcode's iPhoneOS SDK), and may
+    # export DARWIN_SDK itself; both are real SDK roots. The PATH `xcrun` is the kernel/deps
+    # wrapper, which only takes `-sdk`, not `--sdk`, so fall back to /usr/bin/xcrun directly.
+    for name in ('DARWIN_SDK', 'XNU_SDK_PATH'):
+        sdk = os.environ.get(name)
+        if sdk and (Path(sdk) / 'usr/include/string.h').exists():
+            return sdk
+    try:
+        sdk = subprocess.check_output(['/usr/bin/xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
+        if sdk and (Path(sdk) / 'usr/include/string.h').exists():
+            return sdk
+    except Exception:
+        pass
+    return str(Path(os.environ.get('THEOS', str(Path.home() / 'theos'))) / 'sdks/iPhoneOS16.5.sdk')
+
+
 def sae_build(host):
     h, m = extract('hostap'), extract('mbedtls')
     out = B / ('sae-host' if host else 'sae-kernel')
@@ -122,12 +139,7 @@ def sae_build(host):
     if host:
         flags += ['-DLX_SAE_HOST', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
     else:
-        sdk = os.environ.get('DARWIN_SDK')
-        if not sdk:
-            try:
-                sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
-            except Exception:
-                sdk = str(Path(os.environ.get('THEOS', str(Path.home() / 'theos'))) / 'sdks/iPhoneOS16.5.sdk')
+        sdk = darwin_sdk()
         flags += ['-target', 'arm64-apple-ios16.5', '-isysroot', sdk, '-mkernel', '-mgeneral-regs-only',
                   '-ffreestanding', '-fno-builtin', '-D_FORTIFY_SOURCE=0', f'-DLX_HAKIOS_LX_H="{lx_h}"']
     files = [m / 'library' / f'{n}.c' for n in
