@@ -1,6 +1,9 @@
 # 本机固件与构建产物，不进仓库
 out/
 firmware/
+# ... but the ath10k port keeps its LinuxKPI stub header under include/linux/firmware/.
+!devices/hotdogb/hakios/wcn3990/kernel/lx/ath10k-port/ath10k/include/linux/firmware/
+!devices/hotdogb/hakios/wcn3990/kernel/lx/ath10k-port/ath10k/include/linux/firmware/**
 *.img
 *.elf
 *.efi
