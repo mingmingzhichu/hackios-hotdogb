@@ -1,0 +1,20 @@
+--- a/sys/compat/linuxkpi/common/include/linux/compiler.h
++++ b/sys/compat/linuxkpi/common/include/linux/compiler.h
+@@ -45,12 +45,13 @@
+ #define	____cacheline_aligned		__aligned(CACHE_LINE_SIZE)
+ #define	____cacheline_aligned_in_smp	__aligned(CACHE_LINE_SIZE)
+ 
+-#if __has_attribute(__counted_by__)
+-#define	__counted_by(_x)		__attribute__((__counted_by__(_x)))
+-#else
++/*
++ * Apple clang: __typeof__ on a __counted_by__ flexible array member is
++ * "not yet supported" (Linux's struct_size_t() does that), and the
++ * attribute is only a bounds-checking aid.  Leave it off in this build.
++ */
+ #define	__counted_by(_x)
+-#endif
+ #if BYTE_ORDER == LITTLE_ENDIAN
+ #define	__counted_by_le(_x)		__counted_by(_x)
+ #define	__counted_by_be(_x)
+ #else
