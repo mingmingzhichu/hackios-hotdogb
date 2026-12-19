@@ -2044,7 +2044,29 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	    "REGISTERS ARE WRITTEN, by ce.c and hal.c: the copy engines' rings (every write is said as it is made)" :
  	    "hand the firmware to ath11k itself: its own exchange up to mission mode; the radio's registers are neither read "
  	    "nor written (wifi_lx=1), and nothing is written but datagrams");
-@@ -3243,6 +4445,10 @@
+@@ -3151,9 +4353,21 @@
+  */
+ #define RADIO_REGISTERS         0x61e00000u
+ 
++/*
++ * SM8150's WCN3990: the wifi@18800000 node's reg, 8 MB at 0x18800000 -- the address and size the
++ * firmware reports in its device info, and what ath10k's host.c maps (lx_os_map_registers).
++ */
++#define RADIO_REGISTERS_WCN3990 0x18800000u
++#define RADIO_WINDOW_WCN3990    0x00800000u
++
+ bool
+ hakios_wifi_radio_window(uint64_t *physical, uint64_t *size)
+ {
++	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN3990)) {
++		*physical = RADIO_REGISTERS_WCN3990;
++		*size = RADIO_WINDOW_WCN3990;
++		return true;
++	}
+ 	if (!hakios_board_has(HAKIOS_HAS_WIFI_WCN6750)) {
+ 		return false;
+ 	}
+@@ -3243,6 +4457,10 @@
  		return false;
  	}
  	PE_parse_boot_argn("wifi_listen", &seconds, sizeof(seconds));
@@ -2055,7 +2077,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	announce("listen for QRTR on the channel: the DSP's hello is answered with ours, its services are written down; and a "
  	    "port of ours looks the Wi-Fi firmware's service up, as the radio's driver will");
  	port = qrtr_open(wlfw_receive, wlfw_service, NULL);
-@@ -3259,6 +4465,16 @@
+@@ -3259,6 +4477,16 @@
  	printf("wifi: %u: QRTR: the DSP is node %u; hellos from it %u; datagrams received %u, sent %u; services it has told of: "
  	    "%u; the Wi-Fi firmware's service: %s\n", step, qrtr_peer, qrtr_hellos, qrtr_in, qrtr_out, services, wlfw_port != 0 ?
  	    "THERE" : "NOT THERE");
@@ -2072,7 +2094,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (wlfw_port != 0 && PE_parse_boot_argn("wifi_ask", &ask, sizeof(ask)) && ask) {
  		/*
  		 * A question the service answers without having been told anything first? A QMI request is
-@@ -3318,6 +4534,9 @@
+@@ -3318,6 +4546,9 @@
  	scr0 = get(&apps_smmu, "scr0", SMMU_SCR0);
  	idr0 = get(&apps_smmu, "idr0", SMMU_IDR0);
  	idr1 = get(&apps_smmu, "idr1", SMMU_IDR1);
@@ -2082,7 +2104,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	matches = idr0 & 0xff;
  	printf("wifi: 0: the SMMU is %s; %u stream match registers, %u contexts; a stream nobody matches %s\n", scr0 & 1 ? "OFF" : "on",
  	    matches, idr1 & 0xff, scr0 & 1u << 10 ? "faults" : "passes untranslated");
-@@ -3662,6 +4881,22 @@
+@@ -3662,6 +4893,22 @@
  	radio_space.on = radio_space.left_over = false;
  }
  
@@ -2105,7 +2127,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /*
   * For the driver (board/lx.c): memory of ours that the radio is to see, at the address
   * returned. Without wifi_smmu=2 it has an address and the radio is shown nothing.
-@@ -3778,6 +5013,10 @@
+@@ -3778,6 +5025,10 @@
  const uint8_t *
  hakios_wifi_driver_file(const char *name, uint64_t *size)
  {
@@ -2116,7 +2138,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	const char *const files[][2] = { { "board.bin", hakios_board()->wifi.board_data }, { "regdb.bin", hakios_board()->wifi.regdb } };
  	const char *last = strrchr(name, '/');
  
-@@ -3800,6 +5039,7 @@
+@@ -3800,6 +5051,7 @@
  bool
  hakios_wifi_radio_address(uint8_t *address)
  {
@@ -2124,7 +2146,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	char text[32] = "";
  	uint8_t bytes[6];
  	unsigned count = 0, digits = 0, value = 0;
-@@ -3969,6 +5209,7 @@
+@@ -3969,6 +5221,7 @@
  		dsp_shutdown("the steps are over");
  	}
  	if (!dsp_started) {
@@ -2132,7 +2154,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		radio_space_off();              /* (if the DSP could not be shut down in order: all the same) */
  	}
  	lck_mtx_unlock(&dsp_lock);
-@@ -4044,6 +5285,7 @@
+@@ -4044,6 +5297,7 @@
  	}
  	for (unsigned i = 0; i < sizeof(needed) && failed == 0; i++) {
  		step = needed[i];
@@ -2140,7 +2162,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		if (ending) {
  			failed = step;                  /* (the run ends: not a step more) */
  			break;
-@@ -4095,6 +5337,68 @@
+@@ -4095,6 +5349,68 @@
  		printf("wifi: wifi=%u is not understood: wifi=1 turns the radio on, wifi_step=N goes the first N steps of that\n", on);
  		return;
  	}
