@@ -119,6 +119,10 @@ jobs:
           # Join touching free RAM descriptors in choose_window(): hotdogb's 8 GB arrives as
           # 1216 + 1024 + 4096 MB pieces, a 4 GB window without this (window-merge.py).
           python3 "$D/window-merge.py" "$PWD"
+          # More RAM for Darwin: spill the end of the 4.3 GB resident root image into the free RAM
+          # below the kernel's 6.19 GB window (xnu-uefi 0.8.0's rdtail): the loader moves it and
+          # passes rdtail=ADDRESS:BYTES,..., the kernel's md0 (bsd/dev/memdev.c) spans the pieces.
+          python3 "$D/rdtail.py" "$PWD" "$XNU_SRC"
           N=$(grep -c hakios_gic_probe "$XNU_SRC/osfmk/arm64/gic_v3_irq.c")
           echo "hakios_gic_probe occurrences in the assembled tree: $N"
           [ "$N" -gt 0 ] || { echo "::error::the probe did not land in the assembled tree"; exit 1; }
