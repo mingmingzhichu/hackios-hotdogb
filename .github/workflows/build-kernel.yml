@@ -67,6 +67,16 @@ jobs:
           cp port/devices/hotdogb/hakios/touch/synaptics.c hakios/drivers/board/
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/touch/touch-synaptics.patch"
 
+      - name: Apply the Adreno 640 GPU port
+        run: |
+          # The SM8150/Adreno 640 branches of drivers/board/adreno.c, adapted from the K20 Pro
+          # (raphael) HakiOS port: GCC PLL vote 0x52004, XO/4 at 0x43008, GPUCC/GCC debug mux
+          # numbers, no hub/cb clocks, GMU DTCM 0x40000, fixed cache VMAs + 0x60000000 page,
+          # PDC/RSC host programs, BABEFACE start word, SMMU ACTLR 0x303 and stream 0/1 mask
+          # 0x401, a640/a630 firmware names, 1 MB gmem (UCHE range + GMEM_BASE), 640 core
+          # register values and TSENS0/15 + TSENS1/11 for the temperature line.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/gpu_a640.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb
