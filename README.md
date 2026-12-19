@@ -102,9 +102,19 @@ XNU 12377（xnu-12377.121.6）+ Darwin 27.2（24B119）用户空间，全程在�
   上游 `mkimage26.py --prune` 的完整系统镜像约 **4.60 GB**，所以上传要分片；上游脚本自身也带同样的 `> 0xffffffff` 检查
   （RAM 镜像会在打包后报错退出；`--metal` 是给刷机用的，更大）。打包直接用上游 `tools/apfs/mkapfs.py -z` 即可。
 - 完整镜像驻留后留给 Darwin 的 RAM ≈ `6335 MiB − 4391 MiB ≈ 1.9 GiB`（上游预算里 2.0 GB 属于 marginal）。
+- **rdtail / spill**：xnu-uefi 0.8.0 的 spill 把驻留镜像尾部搬出内核窗口到窗口外空闲 RAM（`rdtail.py`：loader 的
+  `spill.c` + 内核 `bsd/dev/memdev.c`，`rdtail=ADDRESS:BYTES,...`）。hotdogb 窗口外空闲段 554+411+16+13 MB
+  （80 MB payload 后约 979 MB），`SPILL_LEAVE=128 MB` 留给固件；`spill_claim()` 在原逻辑下因 411 MB 段需要
+  `411+128 > 440` 被整段跳过（只搬 549 MB），改为可拆取 `free_bytes − SPILL_LEAVE` 后实测搬走 **851 MB**
+  （2 段：`0xc0000000+0x21a68000`、`0xa1fac000+0x138c8000`），窗口内驻留从 4391 MiB 降到约 3579 MiB，
+  Darwin 可用约 2.7 GiB。
 
 **本地构建镜像（WSL）要点**（脚本在 `test/`，不在本仓库）：
 
+- Wi-Fi 固件（`fw/`：modem.mdt/b*、wlanmdsp.mbn、bdwlan.bin、firmware-5.bin、`0-rmtfs-ram` 与 `nv-modemst1/2`、
+  `nv-fsg`、`nv-fsc`）也打在 md1 小镜像里；打包时必须 **`mkapfs.py -z --plain fw/0-rmtfs-ram`**，让 3 MB 的全零
+  RMTFS 池原地存放（不进压缩 resource fork），内核才能真正拿到 <4 GiB 物理连续的池（`mpss_storage_prepare` 的
+  `kvtophys` 检查；否则 step 10 静默失败）。NV 快照来自本机 `modemst1/2/fsg/fsc` 分区（2/2/2/0.125 MB）。
 - 小镜像 `m1s9.apfs`（4 MB）：26 个 24B119 dylib、`HakiosAudio.driver`、19 行 `inject.conf`、`var.skel`、
   `stage0`/`init`/`child`、`etc/var` 模板。
 - 系统镜像：上游 `mkimage26.py --prune` 产出树（`tree-mk2`，63,021 个文件，11 GB raw；含上游裁剪规则、550 个 LaunchDaemons、
