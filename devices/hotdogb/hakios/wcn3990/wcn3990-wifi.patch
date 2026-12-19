@@ -897,7 +897,17 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /* Our two marks to zero, if they are not: before the DSP starts (see above). */
  static void
  glink_reset(void)
-@@ -2351,7 +2531,7 @@
+@@ -2126,7 +2306,8 @@
+ 	hakios_barrier();
+ 	smem_poke(glink.descriptor + GLINK_OUR_HEAD, glink_queue_after(head, padded, glink.ours_size));
+ 	hakios_barrier();
+-	wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_GLINK);
++	/* (SM8150/MPSS rings the APCS doorbell; ring() knows which way this phone has) */
++	ring(IPCC_WPSS, IPCC_GLINK, "the DSP's GLINK doorbell");
+ 	glink.said++;
+ 	return true;
+ }
+@@ -2351,7 +2532,7 @@
  		}
  		case GLINK_READ_NOTIFY:
  			glink_advance(length);
@@ -906,7 +916,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			break;
  		case GLINK_CLOSE:
  			glink_advance(length);
-@@ -2494,7 +2674,8 @@
+@@ -2494,7 +2675,8 @@
  	uint32_t service, instance, node, port;
  	bool there;
  } qrtr_servers[64];
@@ -916,7 +926,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  static uint32_t qrtr_next_port = QRTR_FIRST_PORT, qrtr_in, qrtr_out, qrtr_hellos;
  static thread_t link_thread_is;
  
-@@ -2597,13 +2778,16 @@
+@@ -2597,13 +2779,16 @@
  		qrtr_tell(control->words[0], control->words[1], control->words[2], control->words[3], true);
  		break;
  	case QRTR_DEL_SERVER:
@@ -934,7 +944,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			qrtr_servers[i].there = qrtr_servers[i].there && !gone;
  			lck_mtx_unlock(&qrtr_lock);
  			if (gone) {
-@@ -2653,7 +2837,10 @@
+@@ -2653,7 +2838,10 @@
  	if (header.to_port == QRTR_CONTROL) {
  		struct qrtr_control control = { 0 };
  
@@ -945,7 +955,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		qrtr_control(&header, &control);
  		return;
  	}
-@@ -2767,7 +2954,7 @@
+@@ -2767,7 +2955,7 @@
  	if (outside) {
  		lck_mtx_unlock(&qrtr_calling);
  	}
@@ -954,7 +964,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		qrtr_out_packet(QRTR_DEL_CLIENT, gone.words[1], qrtr_peer, QRTR_CONTROL, &gone, sizeof(gone));
  	}
  }
-@@ -2802,6 +2989,9 @@
+@@ -2802,6 +2990,9 @@
  		link_wait();
  		doorbells();
  		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
@@ -964,7 +974,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			last = words;
  			dsp_listen(&words);
  			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
-@@ -2874,7 +3064,7 @@
+@@ -2874,7 +3065,7 @@
  	lck_mtx_unlock(&glink_lock);
  	lck_mtx_lock(&qrtr_lock);
  	bzero(qrtr_servers, sizeof(qrtr_servers));
@@ -973,7 +983,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	lck_mtx_unlock(&qrtr_lock);
  }
  
-@@ -2967,26 +3157,1038 @@
+@@ -2967,26 +3158,1038 @@
  
  static uint32_t wlfw_node, wlfw_port;
  static volatile uint32_t wlfw_answer;           /* bytes of an answer received; 0: none */
@@ -2015,7 +2025,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /* ---- step 15: the exchange with the Wi-Fi firmware's service ---------------------------------------- */
  
  static const uint8_t *image_file(const char *name, uint64_t *size);
-@@ -2997,8 +4199,6 @@
+@@ -2997,8 +4200,6 @@
  	return image_file(name, size);
  }
  
@@ -2024,7 +2034,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /*
   * With wifi_lx: ath11k itself in place of the stand-in. Its qmi.c has the exchange, core.c asks
   * for mission mode with the configuration ce.c and hal.c work out (the shadow registers), has
-@@ -3078,7 +4278,8 @@
+@@ -3078,7 +4279,8 @@
  {
  	int error;
  
@@ -2034,7 +2044,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	    "REGISTERS ARE WRITTEN, by ce.c and hal.c: the copy engines' rings (every write is said as it is made)" :
  	    "hand the firmware to ath11k itself: its own exchange up to mission mode; the radio's registers are neither read "
  	    "nor written (wifi_lx=1), and nothing is written but datagrams");
-@@ -3243,6 +4444,10 @@
+@@ -3243,6 +4445,10 @@
  		return false;
  	}
  	PE_parse_boot_argn("wifi_listen", &seconds, sizeof(seconds));
@@ -2045,7 +2055,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	announce("listen for QRTR on the channel: the DSP's hello is answered with ours, its services are written down; and a "
  	    "port of ours looks the Wi-Fi firmware's service up, as the radio's driver will");
  	port = qrtr_open(wlfw_receive, wlfw_service, NULL);
-@@ -3259,6 +4464,16 @@
+@@ -3259,6 +4465,16 @@
  	printf("wifi: %u: QRTR: the DSP is node %u; hellos from it %u; datagrams received %u, sent %u; services it has told of: "
  	    "%u; the Wi-Fi firmware's service: %s\n", step, qrtr_peer, qrtr_hellos, qrtr_in, qrtr_out, services, wlfw_port != 0 ?
  	    "THERE" : "NOT THERE");
@@ -2062,7 +2072,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (wlfw_port != 0 && PE_parse_boot_argn("wifi_ask", &ask, sizeof(ask)) && ask) {
  		/*
  		 * A question the service answers without having been told anything first? A QMI request is
-@@ -3318,6 +4533,9 @@
+@@ -3318,6 +4534,9 @@
  	scr0 = get(&apps_smmu, "scr0", SMMU_SCR0);
  	idr0 = get(&apps_smmu, "idr0", SMMU_IDR0);
  	idr1 = get(&apps_smmu, "idr1", SMMU_IDR1);
@@ -2072,7 +2082,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	matches = idr0 & 0xff;
  	printf("wifi: 0: the SMMU is %s; %u stream match registers, %u contexts; a stream nobody matches %s\n", scr0 & 1 ? "OFF" : "on",
  	    matches, idr1 & 0xff, scr0 & 1u << 10 ? "faults" : "passes untranslated");
-@@ -3662,6 +4880,22 @@
+@@ -3662,6 +4881,22 @@
  	radio_space.on = radio_space.left_over = false;
  }
  
@@ -2095,7 +2105,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /*
   * For the driver (board/lx.c): memory of ours that the radio is to see, at the address
   * returned. Without wifi_smmu=2 it has an address and the radio is shown nothing.
-@@ -3778,6 +5012,10 @@
+@@ -3778,6 +5013,10 @@
  const uint8_t *
  hakios_wifi_driver_file(const char *name, uint64_t *size)
  {
@@ -2106,7 +2116,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	const char *const files[][2] = { { "board.bin", hakios_board()->wifi.board_data }, { "regdb.bin", hakios_board()->wifi.regdb } };
  	const char *last = strrchr(name, '/');
  
-@@ -3800,6 +5038,7 @@
+@@ -3800,6 +5039,7 @@
  bool
  hakios_wifi_radio_address(uint8_t *address)
  {
@@ -2114,7 +2124,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	char text[32] = "";
  	uint8_t bytes[6];
  	unsigned count = 0, digits = 0, value = 0;
-@@ -3969,6 +5208,7 @@
+@@ -3969,6 +5209,7 @@
  		dsp_shutdown("the steps are over");
  	}
  	if (!dsp_started) {
@@ -2122,7 +2132,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		radio_space_off();              /* (if the DSP could not be shut down in order: all the same) */
  	}
  	lck_mtx_unlock(&dsp_lock);
-@@ -4044,6 +5284,7 @@
+@@ -4044,6 +5285,7 @@
  	}
  	for (unsigned i = 0; i < sizeof(needed) && failed == 0; i++) {
  		step = needed[i];
@@ -2130,7 +2140,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		if (ending) {
  			failed = step;                  /* (the run ends: not a step more) */
  			break;
-@@ -4095,6 +5336,68 @@
+@@ -4095,6 +5337,68 @@
  		printf("wifi: wifi=%u is not understood: wifi=1 turns the radio on, wifi_step=N goes the first N steps of that\n", on);
  		return;
  	}
