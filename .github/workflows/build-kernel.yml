@@ -127,6 +127,11 @@ jobs:
           # the loader's conventions.h still carries upstream's 64 MB default, too small for the
           # 21.5 MB kernel + 47 MB firmware ramdisk (68.4 MB XNUP).
           python3 "$D/payload-room.py" "$PWD"
+          # The phone's own UEFI charger protocols take their outputs directly
+          # (ChargerEx) and QcomChargerDxeLA's GetChargingAction sits at +0x48
+          # with an extra display argument: without this the loader's battery
+          # cache stayed all zeroes (battery-uefi).
+          python3 "$D/charger-protocol.py" "$PWD"
           N=$(grep -c hakios_gic_probe "$XNU_SRC/osfmk/arm64/gic_v3_irq.c")
           echo "hakios_gic_probe occurrences in the assembled tree: $N"
           [ "$N" -gt 0 ] || { echo "::error::the probe did not land in the assembled tree"; exit 1; }
