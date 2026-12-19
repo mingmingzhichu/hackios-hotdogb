@@ -14,11 +14,19 @@ return (reason 0: panic, halt, timer) keeps it.
 
 2. Write the heartbeat back to RAM so the watching loader sees it.
 
-The loader watches the kernel's heartbeat from the first core with its caches off, reading the
-memory directly; the kernel increments it on the kernel's core through its cache.  Without a
-clean of that line the loader keeps reading the old value, declares a live kernel hung
-("THE KERNEL HUNG on core 400: no sign of life for 50 seconds"), dumps the log and stops
-watching -- so the log loses everything after the first minute.
+The loader watches the kernel's heartbeat from the first core reading the memory directly; the
+kernel increments it on another core through its cache.  Without a clean of that line the loader
+reads a stale value.
+
+3. Feed the watchdog and raise the heartbeat from a kernel thread.
+
+The delayed thread call that re-arms hv_wdt_pet never fires a second time on this kernel: the
+first call (in hv_wdt_pet_init) raises the heartbeat once, after which it stays put.  The loader
+takes the live kernel for a hung one 50 s after the hand-off, dumps its log and stops watching,
+so the log ends about a minute into the run ("THE KERNEL HUNG on core 400: no sign of life for
+50 seconds").  A kernel thread waiting 10 s on delay_for_interval() -- the timer the battery
+thread already uses -- keeps both going; a beat from the thread call too, if it ever comes
+back, is harmless.
 
 usage: fix-loader-return.py <path to arch/arm64/kernel/loader_return.c>
 """
@@ -65,9 +73,55 @@ BEAT_NEW_2 = (
     '\tif (loader_live.heartbeat % MEMORY_REPORT_BEATS == 0) {\n'
 )
 
+INC_OLD = '#include <kern/thread_call.h>\n'
+INC_NEW = '#include <kern/thread_call.h>\n#include <kern/thread.h>\n'
 
-def replace_once(text, old, new, what):
-    if new in text:
+INIT_OLD = (
+    '__startup_func\n'
+    'static void\n'
+    'hv_wdt_pet_init(void)\n'
+    '{\n'
+    '\tPE_parse_boot_argn("hv_wdt_pet", &hv_wdt_enabled, sizeof(hv_wdt_enabled));\n'
+    '\thv_wdt_call = thread_call_allocate(hv_wdt_pet, NULL);\n'
+    '\thv_wdt_pet(NULL, NULL);\n'
+    '}\n'
+)
+INIT_NEW = (
+    '/*\n'
+    ' * hakios: the timer-driven thread call that used to re-arm hv_wdt_pet never fires a second\n'
+    ' * time on this kernel (the first call, below, raises the heartbeat once); the watching loader\n'
+    ' * then takes the live kernel for a hung one 50 s after the hand-off and freezes its log.\n'
+    ' * A kernel thread waiting the same 10 s with delay_for_interval() keeps feeding the watchdog\n'
+    ' * and raising the heartbeat; should the thread call fire too, each only adds a beat.\n'
+    ' */\n'
+    'static void\n'
+    'hv_wdt_pet_thread(void *parameter, wait_result_t result)\n'
+    '{\n'
+    '\tloader_log_line("hakios: hv_wdt_pet: the 10 s heartbeat thread is running\\n");\n'
+    '\tfor (;;) {\n'
+    '\t\tdelay_for_interval(HV_WDT_PET_SECONDS, NSEC_PER_SEC);\n'
+    '\t\thv_wdt_pet(NULL, NULL);\n'
+    '\t}\n'
+    '}\n'
+    '\n'
+    '__startup_func\n'
+    'static void\n'
+    'hv_wdt_pet_init(void)\n'
+    '{\n'
+    '\tthread_t thread;\n'
+    '\n'
+    '\tPE_parse_boot_argn("hv_wdt_pet", &hv_wdt_enabled, sizeof(hv_wdt_enabled));\n'
+    '\thv_wdt_call = thread_call_allocate(hv_wdt_pet, NULL);\n'
+    '\thv_wdt_pet(NULL, NULL);\n'
+    '\tif (kernel_thread_start(hv_wdt_pet_thread, NULL, &thread) == KERN_SUCCESS) {\n'
+    '\t\tthread_deallocate(thread);\n'
+    '\t}\n'
+    '}\n'
+)
+
+
+def replace_once(text, old, new, what, already):
+    if already in text:
         return text, False
     n = text.count(old)
     if n != 1:
@@ -80,16 +134,26 @@ if len(sys.argv) != 2:
 path = sys.argv[1]
 text = open(path, encoding='utf-8', newline='').read()
 
-text, changed = replace_once(text, OLD, NEW, 'the bootcpu line')
+text, changed = replace_once(text, OLD, NEW, 'the bootcpu line', 'reason != 2 && PE_parse_boot_argn("bootcpu"')
 if changed:
     print(f'{path}: checkpoint no longer parses boot arguments before BootArgs exists')
 
-text, changed = replace_once(text, BEAT_OLD_1, BEAT_NEW_1, 'the sleep heartbeat')
+text, changed = replace_once(text, BEAT_OLD_1, BEAT_NEW_1, 'the sleep heartbeat', '\tdc cvac' if False else
+                             '__asm__ volatile ("dc cvac, %0\\n\\tdsb sy" : : "r" ((uintptr_t)&loader_live.heartbeat)')
 if changed:
     print(f'{path}: sleep heartbeat written back to RAM')
 
-text, changed = replace_once(text, BEAT_OLD_2, BEAT_NEW_2, 'the timer heartbeat')
+text, changed = replace_once(text, BEAT_OLD_2, BEAT_NEW_2, 'the timer heartbeat',
+                             '\tif (loader_live.heartbeat % MEMORY_REPORT_BEATS == 0) {')
 if changed:
     print(f'{path}: timer heartbeat written back to RAM')
+
+text, changed = replace_once(text, INC_OLD, INC_NEW, 'the thread_call include', '#include <kern/thread.h>\n')
+if changed:
+    print(f'{path}: kern/thread.h included')
+
+text, changed = replace_once(text, INIT_OLD, INIT_NEW, 'hv_wdt_pet_init', 'hv_wdt_pet_thread(void')
+if changed:
+    print(f'{path}: heartbeat and watchdog fed by a 10 s kernel thread')
 
 open(path, 'w', encoding='utf-8', newline='').write(text)
