@@ -1,5 +1,5 @@
 diff --git a/drivers/board/adreno.c b/drivers/board/adreno.c
-index bda3ac3..7c35fba 100644
+index bda3ac3..1a2e222 100644
 --- a/drivers/board/adreno.c
 +++ b/drivers/board/adreno.c
 @@ -116,6 +116,9 @@
@@ -137,6 +137,15 @@ index bda3ac3..7c35fba 100644
  
  /* Let the counter run for so many ticks of its time base; what it counted of the clock on its input. */
  static uint32_t
+@@ -832,7 +852,7 @@ measure_quietly(uint32_t select)
+ static bool
+ measure_clocks(void)
+ {
+-	static const struct {
++	const struct {
+ 		const char *name;
+ 		uint32_t select;
+ 	} clocks[] = {
 @@ -855,6 +875,9 @@ measure_clocks(void)
  		return false;
  	}
@@ -664,7 +673,7 @@ index bda3ac3..7c35fba 100644
  	int32_t tenths[2];
  
  	if (!gpu_kept || tsens.phys == 0) {
-@@ -4170,9 +4333,25 @@ hakios_adreno_minute(void)
+@@ -4170,9 +4333,32 @@ hakios_adreno_minute(void)
  	}
  	need(&tsens);
  	for (unsigned i = 0; i < 2; i++) {
@@ -672,10 +681,17 @@ index bda3ac3..7c35fba 100644
 +		unsigned sensor = 1 + i;
 +
 +		if (a640) {
-+			/* the stock DT / Linux: the GPU's sensors are TSENS0/15 (0xc263000) and TSENS1/11 (0xc265000) */
++			/* the stock DT / Linux: the GPU's sensors are TSENS0/15 and TSENS1/11. The SoC file's thermal { }
++			 * names both TSENS controllers; the first one comes from the board's table, not from a constant. */
 +			if (i == 0) {
-+				if (tsens0.phys == 0) {
-+					tsens0.phys = 0x0c263000;
++				const struct hakios_board *board = hakios_board();
++
++				if (tsens0.phys == 0 && board != NULL && board->thermal.tsens[0] != 0) {
++					tsens0.phys = board->thermal.tsens[0];
++				}
++				if (tsens0.phys == 0 || tsens0.phys == tsens.phys) {
++					tenths[i] = -2730;
++					continue;
 +				}
 +				need(&tsens0);
 +				base = tsens0.base;
@@ -691,7 +707,7 @@ index bda3ac3..7c35fba 100644
  
  			if (status & TSENS_VALID) {
  				tenths[i] = (int32_t)(status << 20) >> 20;
-@@ -4509,7 +4688,9 @@ hakios_display_scan(uint32_t *frame, uint32_t *line)
+@@ -4509,7 +4695,9 @@ hakios_display_scan(uint32_t *frame, uint32_t *line)
  static bool
  start_by_itself(void)
  {
@@ -702,7 +718,7 @@ index bda3ac3..7c35fba 100644
  	/* where the steps read it from: the profile's firmware directory (gpu { } firmware) */
  	const char *directory = gpu_profile ? gpu_profile->firmware_directory : "fw";
  	const char *missing = NULL;
-@@ -4589,6 +4770,7 @@ hakios_adreno_init(void)
+@@ -4589,6 +4777,7 @@ hakios_adreno_init(void)
  		printf("adreno: disabled: the board lists \"gpu-a660\" but its board.dts has no usable gpu { } section\n");
  		return;
  	}
