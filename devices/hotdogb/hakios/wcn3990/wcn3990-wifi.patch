@@ -129,10 +129,35 @@ index 742dbe4..ccfa89b 100644
  	}
  	if (CONFIG_AUDIO_DSP) {
 diff --git a/drivers/board/lx.c b/drivers/board/lx.c
-index f6c1d14..50d8d3a 100644
 --- a/drivers/board/lx.c
 +++ b/drivers/board/lx.c
-@@ -289,6 +289,14 @@ lx_os_rproc_boot(void)
+@@ -126,8 +126,13 @@
+ /*
+  * The driver maps what the radio's firmware says its registers are (qmi.c: the device-info
+  * reply), and reads and writes there as the radio's: only inside the window the radio's
+- * registers can be in (board/wifi.c) is that let through.
++ * registers can be in (board/wifi.c) is that let through. On the SM8150 the driver also maps
++ * the WCN3990's MSA memory through here (ath10k's snoc.c/qmi.c: devm_memremap over the stock
++ * tree's memory@8bc00000, 0x180000 bytes): normal RAM, mapped write-combined.
+  */
++#define WCN3990_MSA_PHYS        0x8bc00000ull
++#define WCN3990_MSA_SIZE        0x180000ull
++
+ void *
+ lx_os_map_registers(unsigned long long physical, unsigned long size)
+ {
+@@ -135,6 +140,10 @@
+ 	uint64_t window = 0, window_size = 0;
+ 	vm_offset_t mapped;
+ 
++	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN3990) && physical == WCN3990_MSA_PHYS && size == WCN3990_MSA_SIZE) {
++		mapped = ml_io_map_wcomb(page, round_page(physical + size) - page);
++		return mapped == 0 ? NULL : (void *)(mapped + (physical - page));
++	}
+ 	if (!hakios_wifi_radio_window(&window, &window_size) || size == 0 || physical < window || physical - window > window_size ||
+ 	    size > window_size - (physical - window)) {
+ 		say("lx: %#lx bytes at %#llx are not where the radio's registers can be: not mapped\n", size, physical);
+@@ -289,6 +298,14 @@
  	return hakios_wifi_dsp_is_up() ? 0 : ENXIO;
  }
  
@@ -147,7 +172,7 @@ index f6c1d14..50d8d3a 100644
  int
  lx_os_radio_address(unsigned char *address)
  {
-@@ -512,7 +520,11 @@ int
+@@ -512,7 +529,11 @@
  lx_os_irq_attach(unsigned vector, void (*function)(void *), void *argument)
  {
  	kern_return_t kr;
@@ -159,7 +184,7 @@ index f6c1d14..50d8d3a 100644
  	if (vector >= LX_VECTORS || lx_irq_first == 0 || function == NULL) {
  		return EINVAL;
  	}
-@@ -530,7 +542,7 @@ lx_os_irq_attach(unsigned vector, void (*function)(void *), void *argument)
+@@ -530,7 +551,7 @@
  	lx_vector[vector].argument = argument;
  	lx_vector[vector].attached = true;
  	lck_mtx_unlock(&lx_irq_lock);
