@@ -70,6 +70,24 @@
 		wifi-stream = <0x640 0x1>;      // wifi@18800000 iommus = <&apps_smmu 0x640 0x1>
 	};
 
+	// The GPU, for the feature "gpu-a660" (the driver is of the A660 family: 630, 640, 650, 660 ...).
+	// Addresses from the stock DT (gpu-kgsl-3d0 / gmu@2C6A000 / kgsl-iommu@2CA0000 / gpucc@2C90000)
+	// and the mainline sm8150.dtsi:
+	adreno {
+		gpu = <0x02c00000>;             // qcom,kgsl-3d0, reg "kgsl_3d0_reg_memory": the Adreno 640's 3D core
+		gmu = <0x02c6a000>;             // qcom,gmu, reg "kgsl_gmu_reg": the GMU (its own RSCC is at +0x23000)
+		gpucc = <0x02c90000>;           // the GPU's clock controller (qcom,sm8150-gpucc)
+		cx-misc = <0x02c61000>;         // stock reg "cx_dbgc" (SM8150 has no cx-misc block): not mapped for an
+		                                // MMU-500 GPU like this one; a place holder for the table's sake
+		rscc = <0x02c8d000>;            // gmu + 0x23000: the a640's RSCC lives in the GMU's register space
+		                                // (a650+ moved it out; the stock DT has no rscc reg on this SoC)
+		smmu = <0x02ca0000>;            // the GPU's SMMU (qcom,sm8150-smmu-500, MMU-500: streams 0/2/5)
+		pdc = <0x0b290000>;             // qcom,gmu, reg "kgsl_gmu_pdc_cfg"; the seq half is 0x0b490000 and is
+		                                // programmed by the AP on this generation (a650+ leave it to the AOP)
+		qfprom = <0x00780000>;          // the fuses; the GPU's speed bin is in the corrected view +0x133
+		tsens = <0x0c265000>;           // the GPU's sensor (tsens_tz_sensor12) is in the second TSENS block
+	};
+
 	// Temperature, for a board's thermal { }.
 	thermal {
 		tsens = <0x0c263000 0x0c265000>; // the TSENS controllers (at most eight), reg "tsens_tm_physical"

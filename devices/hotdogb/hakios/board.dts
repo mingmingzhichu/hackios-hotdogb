@@ -10,7 +10,7 @@
 	// Listed: the SoC file already has what each needs (cpufreq { }, rpmh { }, spmi { }, ipc { }, pins { },
 	// smmu { } wifi-stream) and the keys above. They stay off until booted with cpufreq=1 / ddr=1 /
 	// buttons=1 / wifi=1 / touchscreen=1 (Documentation/boot-args.md).
-	features = "cpufreq-epss", "ddr-rpmh", "battery-uefi", "buttons-pmic", "wifi-wcn3990", "touch-synaptics";
+	features = "cpufreq-epss", "ddr-rpmh", "battery-uefi", "buttons-pmic", "wifi-wcn3990", "touch-synaptics", "gpu-a660";
 
 	// The panel: Samsung sofef03f (1080x2400 AMOLED, DSC, command mode, 60 Hz), whose brightness is a
 	// MIPI DCS 0x51 sent through the SM8150 first DSI controller (dsi@ae94000, the primary display).
@@ -24,6 +24,31 @@
 		max = <1023>;
 		bytes = <2>;
 		byte-order = "lsb-first";
+	};
+
+	// The GPU: an Adreno 640 (chip id 0x06040001, stock DT qcom,chipid = <0x6040001>; revision 6.4.0.1,
+	// verified on the mainline Linux port of this phone). The values from the mainline driver's table
+	// (adreno-gpulist / a6xx_catalog.c for the 640) and the stock DT:
+	gpu {
+		model = "Adreno 640";
+		chip-id = <0x06040001>;
+		firmware = "fw-hotdogb";        // a630_sqe.fw (the SQE of the 630 family), a640_gmu.bin and this
+		                                // phone's own a640_zap.* (signed for it: another phone's is refused)
+		gmem-kb = <1024>;               // the a640's on-chip scratchpad memory (1 MB)
+		primitive-fifo = <0x00180000>;  // the a640's prim FIFO threshold (a6xx_catalog.c)
+		hang-cycles = <0x1fffff>;       // RBBM_INTERFACE_HANG_INT_CNTL (the 630 family's default)
+		speed-fuse = <0x133>;           // the corrected qfprom +0x133, bits 5..7: the GPU's speed bin
+		gaming-fuse = <0x133>;          // SM8150 has no gaming bin (the driver reads the same address)
+		highest-bank-bit = <15>;        // stock DT qcom,highest-bank-bit = 0x0f
+		gcc-debug-gpucc = <0x144>;      // the GCC's debug mux number of the GPUCC (the SM8150's debugcc table;
+		                                // SC7280's 0x146 does not apply). Note: the SM8150 cannot measure the
+		                                // 3D core's gfx3d clock itself (only the GMU's)
+		zap-must-authenticate;          // the ZAP shader goes through TrustZone (PAS 13, stock kgsl-hyp)
+		// The stock DT's pwrlevels (speed bin 0..1; the top is 675 MHz on this bin) as RPMh levels. Five fit
+		// in the table, so the 499.2 MHz / SVS_L2 rung (level 224) is left out for now:
+		speeds-khz = <257000 345000 427000 585000 675000>;
+		speed-levels = <64 128 192 256 320>; // LOW_SVS, SVS, SVS_L1, NOM, NOM_L1
+		default-speed = <3>;            // 427 MHz to start
 	};
 
 	// Temperature: the SM8150's two TSENS controllers (soc.dtsi thermal { }: 0xc263000 and 0xc265000,
