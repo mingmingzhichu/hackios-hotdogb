@@ -275,14 +275,25 @@ MEM_REPORT_OLD = (
     '\tprintf("%s", line);\n'
     '\tmemory_volatile_surfaces("");\n'
 )
-MEM_REPORT_NEW = MEM_REPORT_OLD
+MEM_REPORT_NEW = (
+    '\thakios_memory_line(line, sizeof(line));\n'
+    '\tloader_log_line(line);          /* (the kernel printf alone does not reach the loader log) */\n'
+    '\tprintf("%s", line);\n'
+    '\tmemory_volatile_surfaces("");\n'
+)
 
 MEM_SHORT_OLD = (
     '\thakios_memory_line(line, sizeof(line));\n'
     '\tprintf("memory short: %s", line);\n'
     '\tmemory_volatile_surfaces(" (memory short)");\n'
 )
-MEM_SHORT_NEW = MEM_SHORT_OLD
+MEM_SHORT_NEW = (
+    '\thakios_memory_line(line, sizeof(line));\n'
+    '\tloader_log_line("memory short: ");\n'
+    '\tloader_log_line(line);\n'
+    '\tprintf("memory short: %s", line);\n'
+    '\tmemory_volatile_surfaces(" (memory short)");\n'
+)
 
 
 def replace_once(text, old, new, what, already):
@@ -338,5 +349,15 @@ text, changed = replace_once(text, PUT_LOCKED_OLD, PUT_LOCKED_NEW, 'loader_log_p
                              '(the loader reads the log from RAM with its caches off)')
 if changed:
     print(f'{path}: each character of the log written back to RAM')
+
+text, changed = replace_once(text, MEM_REPORT_OLD, MEM_REPORT_NEW, 'memory_report',
+                             'the kernel printf alone does not reach the loader log')
+if changed:
+    print(f'{path}: memory report written to the loader log')
+
+text, changed = replace_once(text, MEM_SHORT_OLD, MEM_SHORT_NEW, 'memory_short',
+                             'loader_log_line("memory short: ");')
+if changed:
+    print(f'{path}: memory-short report written to the loader log')
 
 open(path, 'w', encoding='utf-8', newline='').write(text)
