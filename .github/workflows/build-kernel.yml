@@ -116,6 +116,9 @@ jobs:
           python3 "$D/gic-env.py" "$H"
           python3 "$D/hide-rd.py" "$XNU_SRC"
           python3 "$D/loader-hv.py" "$PWD"
+          # The watcher core reads loader_live.heartbeat through its cache; drop the line before
+          # each look, or a live kernel is taken for a hung one 50 s in and the log stops there.
+          python3 "$D/loader-heartbeat.py" "$PWD"
           # Join touching free RAM descriptors in choose_window(): hotdogb's 8 GB arrives as
           # 1216 + 1024 + 4096 MB pieces, a 4 GB window without this (window-merge.py).
           python3 "$D/window-merge.py" "$PWD"

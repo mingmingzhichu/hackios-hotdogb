@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""The loader watching the kernel's heartbeat must read it from memory, not from its own cache.
+
+The loader keeps one core on the kernel and watches loader_live.heartbeat.  The kernel raises it
+every 10 s and cleans the line to RAM; the loader's core reads the same address through its own
+cache.  Without dropping that line before each look it keeps seeing the value it first read and,
+50 s later, takes a live kernel for a hung one: it dumps the log and stops watching, so the log
+ends about a minute into the run ("THE KERNEL HUNG on core 400: no sign of life for 50 seconds").
+
+The loop already invalidates the other values written from another core (other_cpu_done,
+loader_ctx); the heartbeat was missing.  flush_dcache() is clean-and-invalidate (dc civac), the
+same call note_kernel_progress() already makes for the kernel's crumb.
+
+usage: loader-heartbeat.py <kernel repository root>
+"""
+import os
+import sys
+
+OLD = (
+    '\t\tif (arrived && live != NULL) {\n'
+    '\t\t\tif (live->heartbeat != last_beat) {\n'
+)
+NEW = (
+    '\t\tif (arrived && live != NULL) {\n'
+    '\t\t\t/*\n'
+    '\t\t\t * The kernel writes its heartbeat from another core (and cleans the line to RAM):\n'
+    '\t\t\t * drop this core\'s copy, or it reads the value it first saw for ever and hangs a\n'
+    '\t\t\t * live kernel after 50 seconds. (crumb is read the same way in note_kernel_progress.)\n'
+    '\t\t\t */\n'
+    '\t\t\tflush_dcache((uint64_t)(uintptr_t)&live->heartbeat, (uint64_t)(uintptr_t)&live->heartbeat + 8);\n'
+    '\t\t\tif (live->heartbeat != last_beat) {\n'
+)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    path = os.path.join(sys.argv[1], 'arch', 'arm64', 'boot', 'src', 'othercore_start.c')
+    text = open(path, encoding='utf-8', newline='').read()
+    if NEW in text:
+        print(f'{path}: heartbeat already read from memory')
+        return
+    n = text.count(OLD)
+    if n != 1:
+        sys.exit(f'{path}: expected the heartbeat test once, found {n} -- othercore_start.c changed upstream')
+    open(path, 'w', encoding='utf-8', newline='').write(text.replace(OLD, NEW))
+    print(f'{path}: heartbeat dropped from the watcher cache before every look')
+
+
+main()
