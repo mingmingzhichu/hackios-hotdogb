@@ -623,6 +623,17 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (result != 0 || answer != 0) {
  		printf("wifi: %u: TRUSTZONE DOES NOT TAKE THE PLACE: the call returns %d, its answer is %#llx\n", step, result, answer);
  		return false;
+@@ -1638,8 +1769,8 @@
+ 	for (unsigned s = 0; s < image.segments; s++) {
+ 		volatile uint64_t *to = dsp_memory + image.segment[s].at / 8;
+ 
+-		if ((image.segment[s].at | image.segment[s].memory_size) & 7) {
+-			printf("wifi: %u: a segment that does not begin and end at a multiple of eight bytes: not written\n", step);
++		if (image.segment[s].at & 7) {
++			printf("wifi: %u: a segment that does not begin at a multiple of eight bytes: not written\n", step);
+ 			/* The 25 MB mapping is given back on this way out too, or every failed try would keep it. */
+ 			ml_io_unmap((vm_offset_t)dsp_memory, WPSS_MEMORY_SIZE);
+ 			return false;
 @@ -1649,9 +1780,13 @@
  		snprintf(last_write, sizeof(last_write), "step %u wrote a segment of the image at %#x", step,
  		    WPSS_MEMORY + image.segment[s].at);
