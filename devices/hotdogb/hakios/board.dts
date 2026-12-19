@@ -12,8 +12,18 @@
 	// buttons=1 / wifi=1 / touchscreen=1 (Documentation/boot-args.md).
 	features = "cpufreq-epss", "ddr-rpmh", "buttons-pmic", "wifi-wcn3990", "touch-synaptics";
 
+	// The panel: Samsung sofef03f (1080x2400 AMOLED, DSC, command mode, 60 Hz), whose brightness is a
+	// MIPI DCS 0x51 sent through the SM8150 first DSI controller (dsi@ae94000, the primary display).
+	// From the panel node in the stock DTBO (qcom,mdss_dsi_samsung_sofef03f_m_fhd_dsc_cmd):
+	// bl-min-level 1, bl-max-level 0x3ff (1023), bl_ctrl_dcs; no qcom,mdss-dsi-bl-inverted-dbv, so the
+	// two bytes go least significant first. qcom,mdss-dsi-panel-type = "dsi_cmd_mode".
 	backlight {
-		type = "soft";
+		type = "dcs";
+		panel-mode = "command";
+		min = <1>;
+		max = <1023>;
+		bytes = <2>;
+		byte-order = "lsb-first";
 	};
 
 	// The keys on the PMICs, for the feature "buttons-pmic": SPMI slave << 8 | the high byte of the

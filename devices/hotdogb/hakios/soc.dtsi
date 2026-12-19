@@ -19,7 +19,9 @@
 	};
 
 	display {
-		dsi0 = <0x0ae96000>;            // the first DSI controller (cell-index 0), reg "dsi_ctrl"
+		dsi0 = <0x0ae94000>;            // the first DSI controller (cell-index 0), reg "dsi_ctrl": the
+		                                // stock DT has panel@0 (samsung,sofef03f) under dsi@ae94000
+		                                // (status okay), while dsi@ae96000 is status disabled
 	};
 
 	// The SoC's own pins, for every driver that touches a TLMM GPIO (the touch screen, Wi-Fi's MPSS bring-up).
