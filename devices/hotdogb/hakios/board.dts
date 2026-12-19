@@ -26,6 +26,15 @@
 		byte-order = "lsb-first";
 	};
 
+	// Temperature: the SM8150's two TSENS controllers (soc.dtsi thermal { }: 0xc263000 and 0xc265000,
+	// the same pair the stock DT calls thermal-sensor@c263000 / @c265000). thermal=1 (the default) logs
+	// the hottest reading every ten seconds; thermal=2 also holds the cores' rows back from the floors
+	// below when hot. The floors, one for each group of cpu@ nodes (4 small, 3 big, 1 prime): keep the
+	// interface's 1.0 GHz on the small cores and 1.1 GHz on the big and the prime.
+	thermal {
+		floor-mhz = <1000 1100 1100>;
+	};
+
 	// The keys on the PMICs, for the feature "buttons-pmic": SPMI slave << 8 | the high byte of the
 	// peripheral's registers.
 	buttons {
