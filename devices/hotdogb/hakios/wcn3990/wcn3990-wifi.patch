@@ -291,7 +291,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  static LCK_GRP_DECLARE(wifi_lock_group, "hakios-wifi");
  
  /*
-@@ -190,8 +200,16 @@
+@@ -190,8 +200,16 @@ static LCK_GRP_DECLARE(wifi_lock_group, "hakios-wifi");
   */
  extern lck_mtx_t hakios_aop_mailbox_lock, hakios_smem_alloc_lock, hakios_rsc_lock, hakios_smmu_lock;
  
@@ -308,7 +308,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  static uint32_t new_from;               /* the first of the steps that have not been seen to work: they wait */
  static char last_write[96] = "nothing written";
  
-@@ -353,6 +371,7 @@
+@@ -353,6 +371,7 @@ hakios_wifi_option(const char *name)
  	if (PE_parse_boot_argn(name, &value, sizeof(value))) {
  		return value;
  	}
@@ -316,7 +316,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	for (unsigned i = 0; whole && i < sizeof(stands_for) / sizeof(stands_for[0]); i++) {
  		if (strcmp(name, stands_for[i].name) == 0) {
  			return stands_for[i].value;
-@@ -437,16 +456,14 @@
+@@ -437,16 +456,14 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
  #define SMEM_PHYS               ((unsigned long)hakios_board()->ipc.smem)       /* the SoC file's ipc { } */
  #define SMEM_SIZE               (hakios_board()->ipc.smem_size)
  #define SMEM_US                 0
@@ -335,7 +335,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  
  static const volatile uint8_t *smem;
  
-@@ -633,7 +650,7 @@
+@@ -633,7 +650,7 @@ step_smem(void)
  			    entry.host0, entry.host1, SMEM_PHYS + entry.offset, entry.size, entry.flags, entry.cacheline);
  		}
  	}
@@ -344,7 +344,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	show_partition("everybody (the global one)", SMEM_GLOBAL, SMEM_GLOBAL);
  
  	at = smem_item(ITEM_SMP2P_OURS, &size);
-@@ -846,6 +863,84 @@
+@@ -846,6 +863,84 @@ step_rpmh(void)
  	return true;
  }
  
@@ -429,7 +429,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /* ---- step 4: the supplies themselves ------------------------------------------------------------------- */
  
  /*
-@@ -1024,7 +1119,8 @@
+@@ -1024,7 +1119,8 @@ step_pins(void)
  
  /* ---- step 6: the firmware ------------------------------------------------------------------------------ */
  
@@ -439,7 +439,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  #define WPSS_MEMORY             (hakios_board()->wifi.dsp_memory)       /* dt: the reserved memory the DSP's node points at; */
  #define WPSS_MEMORY_SIZE        (hakios_board()->wifi.dsp_memory_size)  /* the board's wifi { } */
  
-@@ -1053,7 +1149,7 @@
+@@ -1053,7 +1149,7 @@ image_file(const char *name, uint64_t *size)
   * where the memory reserved for the DSP is, which on this phone is where they say they are.
   */
  #include "mdt.h"                    /* the header file and its segments, checked */
@@ -448,7 +448,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  
  static struct {
  	const uint8_t *header;
-@@ -1074,16 +1170,18 @@
+@@ -1074,16 +1170,18 @@ step_firmware(void)
  	const uint8_t *header;
  	uint64_t size = 0, files = 0;
  	uint32_t count, hashes = 0, lowest = ~0u, highest = 0;
@@ -469,7 +469,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		    size > 0 ? header[0] : 0, size > 1 ? header[1] : 0, size > 2 ? header[2] : 0, size > 3 ? header[3] : 0);
  		return false;
  	}
-@@ -1113,7 +1211,7 @@
+@@ -1113,7 +1211,7 @@ step_firmware(void)
  		if (segment.file_size != 0) {
  			uint64_t file_size = 0;
  
@@ -478,7 +478,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			image.segment[image.segments].file = image_file(name, &file_size);
  			if (image.segment[image.segments].file == NULL) {
  				return false;
-@@ -1163,6 +1261,15 @@
+@@ -1163,6 +1261,15 @@ mailbox_wait(uint32_t offset, uint32_t value, uint32_t ms)
  static void
  ring(uint32_t client, uint32_t signal, const char *whose)
  {
@@ -494,7 +494,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	put(&ipcc, whose, IPCC_SEND, client << 16 | signal);
  }
  
-@@ -1179,9 +1286,103 @@
+@@ -1179,9 +1286,103 @@ static struct {
   * for it, as board/adsp.c and board/mpss.c leave this one's: IPCC names the same one until it is
   * cleared, so the look ends there. The first few are written to the log.
   */
@@ -598,7 +598,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	for (unsigned i = 0; i < 8; i++) {
  		uint32_t who = rd(ipcc.base + IPCC_RECEIVED);
  
-@@ -1274,7 +1475,7 @@
+@@ -1274,7 +1475,7 @@ step_mailbox_open_locked(void)
  		ring(IPCC_AOP, 0, "the always-on processor's doorbell");
  		return false;
  	}
@@ -607,7 +607,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	our_box = box;
  	return true;
  }
-@@ -1318,7 +1519,7 @@
+@@ -1318,7 +1519,7 @@ mailbox_send_locked(const char *text)
  	}
  	wr(aoss.base + our_box, QMP_MESSAGE);
  	(void)rd(aoss.base + our_box);
@@ -616,7 +616,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (!mailbox_wait(our_box, 0, 1000)) {
  		printf("wifi: %u: THE ALWAYS-ON PROCESSOR DOES NOT TAKE THE MESSAGE within a second; it is taken back\n", step);
  		wr(aoss.base + our_box, 0);
-@@ -1328,6 +1529,15 @@
+@@ -1328,6 +1529,15 @@ mailbox_send_locked(const char *text)
  	return true;
  }
  
@@ -632,7 +632,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /* ---- SMP2P, our half ----------------------------------------------------------------------------------- */
  
  /*
-@@ -1343,6 +1553,8 @@
+@@ -1343,6 +1553,8 @@ mailbox_send_locked(const char *text)
  #define DSP_STOP                (1u << 0)       /* of "master-kernel" */
  
  static void glink_reset(void);
@@ -641,7 +641,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  static void link_stop(void);
  
  static uint32_t our_item;               /* where our SMP2P item is in the area; 0: not looked for, or not there */
-@@ -1391,7 +1603,7 @@
+@@ -1391,7 +1603,7 @@ dsp_listen(const struct smp2p *theirs)
  		    "its SMP2P doorbell\n", step, theirs->flags, SMEM_PHYS + our_item + SMP2P_AT_FLAGS, smp2p_restart_acked);
  		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
  		hakios_barrier();
@@ -650,7 +650,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	}
  }
  
-@@ -1435,7 +1647,7 @@
+@@ -1435,7 +1647,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
  	hold(true);
  	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
  	hakios_barrier();
@@ -659,7 +659,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	asked = now = now_us();
  	while (now - asked < bound_ms * 1000ull) {
  		if (dsp_words(&theirs) && (dsp_state(&theirs) & (DSP_STOP_ACK | DSP_FATAL))) {
-@@ -1451,7 +1663,7 @@
+@@ -1451,7 +1663,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
  	/* (taken back, as Linux does, before TrustZone is asked) */
  	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
  	hakios_barrier();
@@ -668,7 +668,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	return (state & DSP_STOP_ACK) != 0;
  }
  
-@@ -1466,7 +1678,7 @@
+@@ -1466,7 +1678,7 @@ static uint32_t dirty;
  
  /* One call, as Linux makes these: one that may be preempted. What TrustZone returns: 0 or an error of its own, and a word of answer. */
  static int32_t
@@ -677,7 +677,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  {
  	int result;
  
-@@ -1475,7 +1687,7 @@
+@@ -1475,7 +1687,7 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
  	    second, third);
  	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
  	hold(true);
@@ -686,7 +686,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (result == SCM_GAVE_UP) {
  		printf("wifi: %u: TrustZone keeps saying the call was interrupted\n", step);
  		return -1;
-@@ -1491,6 +1703,11 @@
+@@ -1491,6 +1703,11 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
   */
  static void radio_space_off(void);
  static void radio_stream_to_fault(void);
@@ -698,7 +698,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  
  static bool
  dsp_shutdown(const char *why)
-@@ -1513,7 +1730,7 @@
+@@ -1513,7 +1730,7 @@ dsp_shutdown(const char *why)
  		link_stop();
  	}
  	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
@@ -707,7 +707,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (result != 0 || answer != 0) {
  		printf("wifi: %u: TRUSTZONE DOES NOT SHUT THE DSP DOWN: the call returns %d, its answer is %#llx\n", step, result, answer);
  		/* (the radio may still be in mission mode, its receive buffers in memory that is not ours once the run is over: its
-@@ -1524,10 +1741,16 @@
+@@ -1524,10 +1741,16 @@ dsp_shutdown(const char *why)
  		return false;
  	}
  	printf("wifi: %u: THE WI-FI DSP IS SHUT DOWN\n", step);
@@ -726,7 +726,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	/*
  	 * Nobody is left to use the radio's stream. Only after a DSP of ours: with wifi=1 the radio
  	 * is shown its memory before the DSP is started, and the shutdown of an earlier kernel's
-@@ -1554,6 +1777,10 @@
+@@ -1554,6 +1777,10 @@ step_header(void)
  		return false;
  	}
  	if (dsp_words(&words)) {
@@ -737,7 +737,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		/* (see the top of this file: it has run since the phone was started, and may be running) */
  		show_words("the DSP has left words in the shared memory", &words);
  		announce("ask TrustZone to shut down a DSP that a kernel before this one may have left running");
-@@ -1580,7 +1807,7 @@
+@@ -1580,7 +1807,7 @@ step_header(void)
  	/* TrustZone reads memory, not this processor's cache */
  	hakios_cache_flush(page, page + PAGE_SIZE);
  	hakios_barrier();
@@ -746,7 +746,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (result != 0 || answer != 0) {
  		printf("wifi: %u: TRUSTZONE DOES NOT TAKE THE HEADER: the call returns %d, its answer is %#llx\n", step, result, answer);
  		return false;
-@@ -1588,7 +1815,7 @@
+@@ -1588,7 +1815,7 @@ step_header(void)
  	printf("wifi: %u: TRUSTZONE ACCEPTS THE WI-FI DSP'S SIGNATURE FROM THIS KERNEL\n", step);
  
  	announce("tell TrustZone where the image will be");
@@ -755,7 +755,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (result != 0 || answer != 0) {
  		printf("wifi: %u: TRUSTZONE DOES NOT TAKE THE PLACE: the call returns %d, its answer is %#llx\n", step, result, answer);
  		return false;
-@@ -1638,8 +1865,8 @@
+@@ -1638,8 +1865,8 @@ step_image(void)
  	for (unsigned s = 0; s < image.segments; s++) {
  		volatile uint64_t *to = dsp_memory + image.segment[s].at / 8;
  
@@ -766,7 +766,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			/* The 25 MB mapping is given back on this way out too, or every failed try would keep it. */
  			ml_io_unmap((vm_offset_t)dsp_memory, WPSS_MEMORY_SIZE);
  			return false;
-@@ -1649,9 +1876,13 @@
+@@ -1649,9 +1876,13 @@ step_image(void)
  		snprintf(last_write, sizeof(last_write), "step %u wrote a segment of the image at %#x", step,
  		    WPSS_MEMORY + image.segment[s].at);
  		hold(true);
@@ -781,7 +781,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		written += image.segment[s].file_size;
  		cleared += image.segment[s].memory_size - image.segment[s].file_size;
  	}
-@@ -1659,9 +1890,13 @@
+@@ -1659,9 +1890,13 @@ step_image(void)
  	for (unsigned s = 0; s < image.segments; s++) {
  		volatile uint64_t *from = dsp_memory + image.segment[s].at / 8;
  
@@ -796,7 +796,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	}
  	printf("wifi: %u: %llu bytes written and %llu cleared; read back, %llu words of eight bytes differ\n", step, written, cleared,
  	    wrong);
-@@ -1686,33 +1921,34 @@
+@@ -1686,33 +1921,34 @@ static struct block smem_lock = { "shared memory's lock", 0, 0x1000 }; /* where:
  #define LOCK_US                 1u
  
  /* Our item made in the partition, as Linux's qcom_smem_alloc_private() makes one. False, and why said: not made. */
@@ -837,7 +837,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	snprintf(last_write, sizeof(last_write), "step %u took the shared memory's lock", step);
  	hold(true);
  	for (uint32_t ms = 0; ms <= 1000; ms++) {
-@@ -1728,16 +1964,23 @@
+@@ -1728,16 +1964,23 @@ our_item_make_locked(uint32_t partition)
  		return false;
  	}
  	/* under the lock: the partition as it is now, every entry in it from the bottom, and the room left */
@@ -865,7 +865,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		at += sizeof(entry) + entry.padding_header + entry.size;
  	}
  	if (at != header.free_uncached) {
-@@ -1745,14 +1988,14 @@
+@@ -1745,14 +1988,14 @@ our_item_make_locked(uint32_t partition)
  		    "nothing is written\n", step, at, header.free_uncached);
  		goto out;
  	}
@@ -883,7 +883,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	smem_poke(partition + at + 12, 0);
  	hakios_barrier();
  	smem_poke(partition + __offsetof(struct smem_partition, free_uncached), at + need);
-@@ -1769,17 +2012,18 @@
+@@ -1769,17 +2012,18 @@ static bool
  step_our_item(void)
  {
  	static const char *const names[] = { OUR_ENTRY_STOP, OUR_ENTRY_RADIO };
@@ -904,7 +904,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	printf("wifi: %u: its items from the bottom end at +%#x, those from the top begin at +%#x\n", step, header.free_uncached,
  	    header.free_cached);
  	our_item = our_item_find();
-@@ -1788,7 +2032,7 @@
+@@ -1788,7 +2032,7 @@ step_our_item(void)
  		    ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
  	} else {
  		announce("make the item: the SoC's lock for the shared memory (the first access to that block) around it");
@@ -913,7 +913,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			return false;
  		}
  		our_item = our_item_find();
-@@ -1797,12 +2041,11 @@
+@@ -1797,12 +2041,11 @@ step_our_item(void)
  			return false;
  		}
  		printf("wifi: %u: item %u made, at %#lx\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
@@ -929,7 +929,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
  	for (uint32_t at = 0; at < sizeof(ours); at += 4) {
  		smem_poke(our_item + at, 0);
-@@ -1810,7 +2053,7 @@
+@@ -1810,7 +2053,7 @@ step_our_item(void)
  	hakios_barrier();
  	smem_poke(our_item, SMP2P_MAGIC);
  	smem_poke(our_item + SMP2P_AT_PROCESSORS, SMEM_US | SMEM_WPSS << 16);
@@ -938,7 +938,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		uint32_t name[4] = { 0 };
  
  		strlcpy((char *)name, names[i], sizeof(name));
-@@ -1818,7 +2061,7 @@
+@@ -1818,7 +2061,7 @@ step_our_item(void)
  			smem_poke(our_item + SMP2P_AT_NAME(i) + 4 * word, name[word]);
  		}
  	}
@@ -947,7 +947,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8);
  	hakios_barrier();
  	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
-@@ -1832,7 +2075,9 @@
+@@ -1832,7 +2075,9 @@ step_our_item(void)
  	show_words("our item reads back", &ours);
  
  	announce("see that our two marks in GLINK's descriptor are at zero before the DSP starts");
@@ -957,7 +957,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	return true;
  }
  
-@@ -1880,25 +2125,34 @@
+@@ -1880,25 +2125,34 @@ step_start(void)
  	announce("tell the doorbells that the DSP's rings from before this kernel have been heard and that its SMP2P ring is "
  	    "listened for, tell the always-on processor that the image is loaded, and ask TrustZone to authenticate it and let "
  	    "the DSP out of reset");
@@ -1000,7 +1000,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		lck_mtx_unlock(&dsp_lock);
  		return false;
  	}
-@@ -2060,6 +2314,32 @@
+@@ -2060,6 +2314,32 @@ glink_find(void)
  	       (uint64_t)glink.theirs + glink.theirs_size <= SMEM_SIZE;
  }
  
@@ -1033,7 +1033,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /* Our two marks to zero, if they are not: before the DSP starts (see above). */
  static void
  glink_reset(void)
-@@ -2126,7 +2406,8 @@
+@@ -2126,7 +2406,8 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
  	hakios_barrier();
  	smem_poke(glink.descriptor + GLINK_OUR_HEAD, glink_queue_after(head, padded, glink.ours_size));
  	hakios_barrier();
@@ -1043,7 +1043,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	glink.said++;
  	return true;
  }
-@@ -2351,7 +2632,7 @@
+@@ -2351,7 +2632,7 @@ glink_pump(void)
  		}
  		case GLINK_READ_NOTIFY:
  			glink_advance(length);
@@ -1052,7 +1052,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			break;
  		case GLINK_CLOSE:
  			glink_advance(length);
-@@ -2494,7 +2775,8 @@
+@@ -2494,7 +2775,8 @@ static struct {
  	uint32_t service, instance, node, port;
  	bool there;
  } qrtr_servers[64];
@@ -1062,7 +1062,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  static uint32_t qrtr_next_port = QRTR_FIRST_PORT, qrtr_in, qrtr_out, qrtr_hellos;
  static thread_t link_thread_is;
  
-@@ -2597,13 +2879,16 @@
+@@ -2597,13 +2879,16 @@ qrtr_control(const struct qrtr_header *header, const struct qrtr_control *contro
  		qrtr_tell(control->words[0], control->words[1], control->words[2], control->words[3], true);
  		break;
  	case QRTR_DEL_SERVER:
@@ -1080,7 +1080,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			qrtr_servers[i].there = qrtr_servers[i].there && !gone;
  			lck_mtx_unlock(&qrtr_lock);
  			if (gone) {
-@@ -2653,7 +2938,10 @@
+@@ -2653,7 +2938,10 @@ qrtr_input(const uint8_t *data, uint32_t length)
  	if (header.to_port == QRTR_CONTROL) {
  		struct qrtr_control control = { 0 };
  
@@ -1091,7 +1091,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		qrtr_control(&header, &control);
  		return;
  	}
-@@ -2767,7 +3055,7 @@
+@@ -2767,7 +3055,7 @@ qrtr_close(struct hakios_qrtr_port *port)
  	if (outside) {
  		lck_mtx_unlock(&qrtr_calling);
  	}
@@ -1100,7 +1100,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		qrtr_out_packet(QRTR_DEL_CLIENT, gone.words[1], qrtr_peer, QRTR_CONTROL, &gone, sizeof(gone));
  	}
  }
-@@ -2778,14 +3066,19 @@
+@@ -2778,14 +3066,19 @@ static const struct hakios_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr
  
  static volatile bool link_wanted, link_runs;
  /*
@@ -1124,7 +1124,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  }
  
  /* Everything the DSP says once it runs: its SMP2P item, its queue, and from that the datagrams, handed on from here. */
-@@ -2802,6 +3095,9 @@
+@@ -2802,6 +3095,9 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
  		link_wait();
  		doorbells();
  		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
@@ -1134,7 +1134,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  			last = words;
  			dsp_listen(&words);
  			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
-@@ -2874,7 +3170,7 @@
+@@ -2874,7 +3170,7 @@ link_stop(void)
  	lck_mtx_unlock(&glink_lock);
  	lck_mtx_lock(&qrtr_lock);
  	bzero(qrtr_servers, sizeof(qrtr_servers));
@@ -1143,7 +1143,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	lck_mtx_unlock(&qrtr_lock);
  }
  
-@@ -2967,26 +3263,1038 @@
+@@ -2967,26 +3263,1044 @@ step_link(void)
  
  static uint32_t wlfw_node, wlfw_port;
  static volatile uint32_t wlfw_answer;           /* bytes of an answer received; 0: none */
@@ -1454,7 +1454,9 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
 +
 +	if (node != reader->node || port != reader->remote || length < 4 || bytes[0] != 0) return;
 +	if (bytes[1] == 5) {
-+		printf("wifi: TFTP transfer ended by peer: code %u\n", bytes[2] << 8 | bytes[3]);
++		uint16_t code = (uint16_t)(bytes[2] << 8 | bytes[3]);
++		/* Qualcomm's TFTP: 9 is END OF TRANSFER, how the modem ends a size/stat query; not an error. */
++		printf("wifi: TFTP peer ended the transfer (%s, code %u)\n", code == 9 ? "end of transfer" : "error", code);
 +		qrtr_close(reader->port); reader->port = NULL; return;
 +	}
 +	if (reader->writing) {
@@ -1548,15 +1550,19 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
 +		if (option == 6 || (options & (1u << option))) goto invalid;
 +		options |= 1u << option;
 +		switch (option) {
-+		case 0: if (value < 8 || value > 65464) goto invalid; block_size = value > 7680 ? 7680 : (uint32_t)value; break;
-+		case 1: if (value < 1 || value > 65535) goto invalid; window = value > 10 ? 10 : (uint32_t)value; break;
++		case 0: if (value < 8 || value > 65464) goto invalid; block_size = value > 8000 ? 8000 : (uint32_t)value; break;
++		case 1: if (value < 1 || value > 65535) goto invalid; window = value > 4 ? 4 : (uint32_t)value; break;
 +		case 2: if (value < 1 || value > 255000) goto invalid; timeout = (uint32_t)value; break;
 +		case 3: if ((!writing && value != 0) || (writing && value > sizeof(tftp_check))) goto invalid; write_size = value; break;
-+		case 4: if (writing || value == 0 || value > file_size) goto invalid; rsize = value; break;
++		case 4: if (writing || value > 64 * 1024 * 1024) goto invalid; rsize = value; break;
 +		case 5: if ((writing && value != 0) || value > file_size) goto invalid; seek = value; break;
 +		}
 +	}
-+	if ((rsize && rsize > file_size - seek) || (rsize ? rsize : file_size - seek) / block_size >= 65535) goto invalid;
++	uint64_t amount = file_size - seek;
++	if (rsize && rsize < amount) amount = rsize;
++	if (amount / block_size >= 65535) goto invalid;
++	if (!writing) printf("wifi: TFTP read: blksize %u, window %u, rsize %llu, seek %llu, serving %llu bytes\n",
++	    block_size, window, (unsigned long long)rsize, (unsigned long long)seek, (unsigned long long)amount);
 +	for (unsigned i = 0; i < 4; i++) {
 +		if (tftp_readers[i].port && tftp_readers[i].node == node && tftp_readers[i].remote == port) {
 +			qrtr_close(tftp_readers[i].port); tftp_readers[i].port = NULL;
@@ -1565,7 +1571,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
 +	}
 +	if (!reader) { tftp_error(tftp_port, node, port, 0); return; }
 +	*reader = (struct tftp_reader){ .node = node, .remote = port, .block_size = block_size, .window = window,
-+	    .offset = seek, .size = rsize ? rsize : file_size - seek, .data = file, .writing = writing };
++	    .offset = seek, .size = amount, .data = file, .writing = writing };
 +	if (writing) { reader->window = 1; window = 1; tftp_check_exists = false; tftp_check_size = 0; }
 +	reader->port = qrtr_open(tftp_data, NULL, reader);
 +	if (!reader->port) return;
@@ -1573,7 +1579,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
 +		static const char *const names[] = { "blksize", "wsize", "timeoutms", "tsize", "rsize", "seek" };
 +		uint64_t values[] = { block_size, window, timeout, writing ? write_size : file_size, rsize, seek };
 +		for (unsigned i = 0; i < 6; i++) {
-+			if (!(options & (1u << i))) continue;
++			if (!(options & (1u << i)) || (i == 4 && rsize == 0) || (i == 5 && seek == 0)) continue;
 +			int n = snprintf((char *)oack + used, sizeof(oack) - used, "%s", names[i]);
 +			if (n < 0 || (size_t)n >= sizeof(oack) - used) goto failed;
 +			used += (size_t)n + 1;
@@ -2185,7 +2191,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /* ---- step 15: the exchange with the Wi-Fi firmware's service ---------------------------------------- */
  
  static const uint8_t *image_file(const char *name, uint64_t *size);
-@@ -2997,8 +4305,6 @@
+@@ -2997,8 +4311,6 @@ hakios_wifi_file(const char *name, uint64_t *size)
  	return image_file(name, size);
  }
  
@@ -2194,7 +2200,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /*
   * With wifi_lx: ath11k itself in place of the stand-in. Its qmi.c has the exchange, core.c asks
   * for mission mode with the configuration ce.c and hal.c work out (the shadow registers), has
-@@ -3078,7 +4384,8 @@
+@@ -3078,7 +4390,8 @@ step_driver(uint32_t how)
  {
  	int error;
  
@@ -2204,7 +2210,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	    "REGISTERS ARE WRITTEN, by ce.c and hal.c: the copy engines' rings (every write is said as it is made)" :
  	    "hand the firmware to ath11k itself: its own exchange up to mission mode; the radio's registers are neither read "
  	    "nor written (wifi_lx=1), and nothing is written but datagrams");
-@@ -3151,9 +4458,21 @@
+@@ -3151,9 +4464,21 @@ step_exchange(void)
   */
  #define RADIO_REGISTERS         0x61e00000u
  
@@ -2226,7 +2232,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (!hakios_board_has(HAKIOS_HAS_WIFI_WCN6750)) {
  		return false;
  	}
-@@ -3243,6 +4562,10 @@
+@@ -3243,6 +4568,10 @@ step_qrtr(void)
  		return false;
  	}
  	PE_parse_boot_argn("wifi_listen", &seconds, sizeof(seconds));
@@ -2237,7 +2243,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	announce("listen for QRTR on the channel: the DSP's hello is answered with ours, its services are written down; and a "
  	    "port of ours looks the Wi-Fi firmware's service up, as the radio's driver will");
  	port = qrtr_open(wlfw_receive, wlfw_service, NULL);
-@@ -3259,6 +4582,16 @@
+@@ -3259,6 +4588,16 @@ step_qrtr(void)
  	printf("wifi: %u: QRTR: the DSP is node %u; hellos from it %u; datagrams received %u, sent %u; services it has told of: "
  	    "%u; the Wi-Fi firmware's service: %s\n", step, qrtr_peer, qrtr_hellos, qrtr_in, qrtr_out, services, wlfw_port != 0 ?
  	    "THERE" : "NOT THERE");
@@ -2254,7 +2260,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (wlfw_port != 0 && PE_parse_boot_argn("wifi_ask", &ask, sizeof(ask)) && ask) {
  		/*
  		 * A question the service answers without having been told anything first? A QMI request is
-@@ -3318,6 +4651,9 @@
+@@ -3318,6 +4657,9 @@ smmu_look(void)
  	scr0 = get(&apps_smmu, "scr0", SMMU_SCR0);
  	idr0 = get(&apps_smmu, "idr0", SMMU_IDR0);
  	idr1 = get(&apps_smmu, "idr1", SMMU_IDR1);
@@ -2264,7 +2270,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	matches = idr0 & 0xff;
  	printf("wifi: 0: the SMMU is %s; %u stream match registers, %u contexts; a stream nobody matches %s\n", scr0 & 1 ? "OFF" : "on",
  	    matches, idr1 & 0xff, scr0 & 1u << 10 ? "faults" : "passes untranslated");
-@@ -3662,6 +4998,22 @@
+@@ -3662,6 +5004,22 @@ radio_space_off(void)
  	radio_space.on = radio_space.left_over = false;
  }
  
@@ -2287,7 +2293,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /*
   * For the driver (board/lx.c): memory of ours that the radio is to see, at the address
   * returned. Without wifi_smmu=2 it has an address and the radio is shown nothing.
-@@ -3778,6 +5130,10 @@
+@@ -3778,6 +5136,10 @@ hakios_wifi_dsp_is_up(void)
  const uint8_t *
  hakios_wifi_driver_file(const char *name, uint64_t *size)
  {
@@ -2298,7 +2304,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	const char *const files[][2] = { { "board.bin", hakios_board()->wifi.board_data }, { "regdb.bin", hakios_board()->wifi.regdb } };
  	const char *last = strrchr(name, '/');
  
-@@ -3800,6 +5156,7 @@
+@@ -3800,6 +5162,7 @@ hakios_wifi_driver_file(const char *name, uint64_t *size)
  bool
  hakios_wifi_radio_address(uint8_t *address)
  {
@@ -2306,7 +2312,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	char text[32] = "";
  	uint8_t bytes[6];
  	unsigned count = 0, digits = 0, value = 0;
-@@ -3969,6 +5326,8 @@
+@@ -3969,6 +5332,8 @@ steps_over(uint32_t done)
  		dsp_shutdown("the steps are over");
  	}
  	if (!dsp_started) {
@@ -2315,7 +2321,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		radio_space_off();              /* (if the DSP could not be shut down in order: all the same) */
  	}
  	lck_mtx_unlock(&dsp_lock);
-@@ -4044,6 +5403,7 @@
+@@ -4044,6 +5409,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
  	}
  	for (unsigned i = 0; i < sizeof(needed) && failed == 0; i++) {
  		step = needed[i];
@@ -2323,7 +2329,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		if (ending) {
  			failed = step;                  /* (the run ends: not a step more) */
  			break;
-@@ -4095,6 +5455,68 @@
+@@ -4095,6 +5461,68 @@ hakios_wifi_init(void)
  		printf("wifi: wifi=%u is not understood: wifi=1 turns the radio on, wifi_step=N goes the first N steps of that\n", on);
  		return;
  	}
