@@ -125,6 +125,10 @@ jobs:
           python3 "$D/vtimer-intid.py" "$H"
           python3 "$D/gic-env.py" "$H"
           python3 "$D/hide-rd.py" "$XNU_SRC"
+          # The kernel runs as an EL2 guest: machine_delay_until()'s WFE loop only returns when the
+          # core takes an event, so short sleeps stalled (the Synaptics 1 ms settle took ~15 s and
+          # its 8 ms poll never reached the 60 s summary). Spin on mach_absolute_time() instead.
+          python3 "$D/delay-spin.py" "$XNU_SRC"
           python3 "$D/loader-hv.py" "$PWD"
           # The watcher core reads loader_live.heartbeat through its cache; drop the line before
           # each look, or a live kernel is taken for a hung one 50 s in and the log stops there.
