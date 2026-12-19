@@ -24,12 +24,12 @@ uefi/
       BootManagerLib/{BootManager.c,XnuLoader.c,.h}   BDS 进 XnuLoaderMain
       Sec/Sec.c                  PrePi 堆余量面包屑
     Mu_Basecore/.../DebugImageInfo.c   只在不在 MuPatches 里的这一份
-    BootShim/{BootShim.S,Makefile}     FD + XNUP payload 搬运（PAYLOAD_BASE=0xF0000000）
+    BootShim/{BootShim.S,Makefile}     FD + XNUP payload 搬运（PAYLOAD_BASE=0xEF000000）
 ```
 
 ## 内存图（`Library/MemoryMapLib/MemoryMapLib.c`）
 
-底表来自 Project Aloha 的 hotdogb（DXE 堆 `0xC0000000`+768 MB，避开 SEC PrePi 堆；`XNU Payload` `0xF0000000`+64 MB 是 BootShim
+底表来自 Project Aloha 的 hotdogb（DXE 堆 `0xC0000000`+752 MB，避开 SEC PrePi 堆；`XNU Payload` `0xEF000000`+80 MB 是 BootShim
 的落点），并在本机做了两处关键调整：
 
 1. **`RAM Partition` 合并为单条**：`0xF4000000 .. 0x280000000`（`0x18C000000`，6312 MB）一个 `Conv` 描述符。
@@ -60,7 +60,7 @@ python3 tools/gen-raw-inc.py /path/Mu-Silicium
 ```
 
 `BootShim` 注意点：`build_uefi.py` 会删掉 `BootShim.bin` 后用 `make REQUIRES_KERNEL_HEADER=1 FD_BASE=… FD_SIZE=…` 重编，
-覆盖层里的 `BootShim/Makefile` 默认 `PAYLOAD_BASE ?= 0xF0000000`，否则 XNUP payload 不会被拷到 `0xF0000000`
+覆盖层里的 `BootShim/Makefile` 默认 `PAYLOAD_BASE ?= 0xEF000000`，否则 XNUP payload 不会被拷到 `0xEF000000`
 （`apply.sh` 断言 `movz w3, #0x4E58` 检查指令来防止这一点）。正确 shim 为 176 字节，sha256
 `310db2f5a44c9726b44e7560f7e0b644c030fcf47a66004b7a3de6ca1f2d78f9`。
 

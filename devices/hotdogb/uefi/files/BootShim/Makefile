@@ -8,8 +8,8 @@ OBJCOPY           = llvm-objcopy
 # the magic at FD_BASE + FD_SIZE and jumps there; without PAYLOAD_BASE the copy
 # is compiled out and a combined shim+FD+payload image boots the FD alone.
 # build_uefi.py's `make` only passes REQUIRES_KERNEL_HEADER / FD_BASE / FD_SIZE,
-# so the address is defaulted here (hotdogb's high DDR, see README).
-PAYLOAD_BASE     ?= 0xF0000000
+# so the address is defaulted here (hotdogb's 80 MB reservation 0xEF000000..0xF4000000, see README).
+PAYLOAD_BASE     ?= 0xEF000000
 
 all: BootShim.elf BootShim.bin
 

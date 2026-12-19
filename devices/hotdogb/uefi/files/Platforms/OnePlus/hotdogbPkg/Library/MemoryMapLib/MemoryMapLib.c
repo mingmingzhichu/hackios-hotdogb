@@ -6,10 +6,11 @@
  * Library/PlatformMemoryMapLib. That table is the one that boots on SM8150
  * OnePlus phones, and two of its shapes are exactly what this port was missing:
  *
- *  - "DXE Heap" is 768 MB of conventional memory at 0xC0000000, well clear of the
+ *  - "DXE Heap" is 752 MB of conventional memory at 0xC0000000, well clear of the
  *    region PrePi carves the decompressed FV out of, and it stops right at
- *    0xF0000000 so that the payload reservation below it is never handed out as
- *    ordinary free memory: the loader refuses to run when the two overlap.
+ *    0xEF000000 where the 80 MB payload reservation begins, so that the
+ *    reservation is never handed out as ordinary free memory: the loader
+ *    refuses to run when the two overlap.
  *    The xbl-derived table we
  *    started with put it at 0x99E00000 / 28 MB, which is precisely the region
  *    SEC uses as its heap: the 11 MB FV left too little behind, DxeCore then
@@ -18,8 +19,12 @@
  *  - "FV Region" is 4 MB, "Kernel" is 42 MB, and the MLVM reservations are left
  *    to RamPartitionDxe instead of being pinned here.
  *
- * "XNU Payload" is ours: BootShim copies the payload to 0xF0000000, so that
+ * "XNU Payload" is ours: BootShim copies the payload to 0xEF000000, so that
  * window has to be mapped as system memory before the loader runs from it.
+ * It is 80 MB (0xEF000000..0xF4000000), not 64: the 21.5 MB kernel and the
+ * 47 MB firmware ramdisk (md1) make a 68.4 MB XNUP payload, which the old
+ * 0xF0000000..0xF4000000 window refused (XnuLoader.h and the loader's
+ * PAYLOAD_MAX_SIZE both 64 MB).
  *
  * Kept as EFI_MEMORY_REGION_DESCRIPTOR (this tree's type; same field order as
  * Aloha's ARM_MEMORY_REGION_DESCRIPTOR_EX).
@@ -61,7 +66,7 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
 
   /* MLVM, 0xA0000000 and up, is left to RamPartitionDxe as upstream does. */
 
-  {"DXE Heap", 0x0C0000000, 0x30000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DXE Heap", 0x0C0000000, 0x2F000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   /* "RAM Partition": all of the RAM above the payload, 0xF4000000..0x280000000 (6312 MB), as one
    * descriptor.  It used to be three regions - this 1 GB at 0x140000000, and the two that
    * RamPartitionDxe adds later from the phone's RAM partition table (0xF4000000+1216 MB and
@@ -150,7 +155,7 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"PCIE_3_WRAPPER_AXI", 0x70000000, 0x02000000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
 
   /* Ours: BootShim drops the payload here and the loader executes from it. */
-  {"XNU Payload", 0xF0000000, 0x04000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+  {"XNU Payload", 0xEF000000, 0x05000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
 };
 
 VOID

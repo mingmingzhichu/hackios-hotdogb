@@ -91,7 +91,7 @@ fi
 # device package instead of from a binary nobody can reproduce.
 say "boot shim"
 clang --target=aarch64-linux-gnu -c "$DEST/BootShim/BootShim.S" -o "$DEST/BootShim/BootShim.elf" \
-      -DFD_BASE=0x9FC00000 -DFD_SIZE=0x300000 -DPAYLOAD_BASE=0xF0000000 -DREQUIRES_KERNEL_HEADER=1
+      -DFD_BASE=0x9FC00000 -DFD_SIZE=0x300000 -DPAYLOAD_BASE=0xEF000000 -DREQUIRES_KERNEL_HEADER=1
 llvm-objcopy -O binary "$DEST/BootShim/BootShim.elf" "$DEST/BootShim/BootShim.bin"
 python3 - "$DEST/BootShim/BootShim.bin" <<'PY'
 import struct, sys
@@ -105,6 +105,8 @@ if (at, size) != (0x9FC00000, 0x300000):
 # PAYLOAD_BASE, and without it the XNUP copy (movz w3, #0x4E58) is missing.
 if b"\x03\xcb\x89\x52" not in b:
     raise SystemExit("apply: BootShim.bin has no XNUP payload copy (PAYLOAD_BASE unset)")
+if b"\x05\xe0\xbd\xd2" not in b:
+    raise SystemExit("apply: BootShim.bin does not copy the payload to 0xEF000000 (movz x5, #0xEF00, lsl #16)")
 print("apply: BootShim.bin %d bytes, UEFI at %#x, %#x bytes" % (len(b), at, size))
 PY
 

@@ -123,6 +123,10 @@ jobs:
           # below the kernel's 6.19 GB window (xnu-uefi 0.8.0's rdtail): the loader moves it and
           # passes rdtail=ADDRESS:BYTES,..., the kernel's md0 (bsd/dev/memdev.c) spans the pieces.
           python3 "$D/rdtail.py" "$PWD" "$XNU_SRC"
+          # The 80 MB payload reservation (0xEF000000..0xF4000000; MemoryMapLib/BootShim/XnuLoader.h):
+          # the loader's conventions.h still carries upstream's 64 MB default, too small for the
+          # 21.5 MB kernel + 47 MB firmware ramdisk (68.4 MB XNUP).
+          python3 "$D/payload-room.py" "$PWD"
           N=$(grep -c hakios_gic_probe "$XNU_SRC/osfmk/arm64/gic_v3_irq.c")
           echo "hakios_gic_probe occurrences in the assembled tree: $N"
           [ "$N" -gt 0 ] || { echo "::error::the probe did not land in the assembled tree"; exit 1; }

@@ -2,7 +2,7 @@
 """More RAM for Darwin: spill the end of the resident root image out of the kernel's window.
 
 hotdogb's RAM is 8 GB, but the kernel's one contiguous window is 6.19 GB (0xF4000000..0x280000000;
-the XNU payload holds 0xF0000000..0xF4000000 and the firmware's own allocations sit below it).
+the XNU payload holds 0xEF000000..0xF4000000 (80 MB) and the firmware's own allocations sit below it).
 The 4.3 GB root image lives inside that window, so Darwin has only some 1.8 GB left.  xnu-uefi
 0.8.0 (arch/arm64/boot/src/spill.c there) moves the image's tail into free RAM outside the
 window, keeps 64 MB of the image in the window for the volume's superblocks, leaves 128 MB free

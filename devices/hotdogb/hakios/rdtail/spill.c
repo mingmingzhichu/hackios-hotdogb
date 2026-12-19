@@ -52,8 +52,16 @@ spill_claim(void)
 				size = to - from;
 			}
 		}
-		if (size < SPILL_SMALLEST || free_bytes < size + SPILL_LEAVE) {
+		if (size < SPILL_SMALLEST || free_bytes <= SPILL_LEAVE) {
 			return;
+		}
+		if (free_bytes < size + SPILL_LEAVE) {
+			/* (a part of the largest piece that still leaves the firmware its SPILL_LEAVE: on hotdogb the second
+			 * piece is 411 MB while 440 MB are free, so the whole of it is refused and 283 MB go unused) */
+			size = (free_bytes - SPILL_LEAVE) & ~(PAGE_SIZE_MAX - 1);
+			if (size < SPILL_SMALLEST) {
+				return;
+			}
 		}
 		at = best;
 		if (EFI_ERROR(BS->allocate_pages(AllocateAddress, EfiLoaderData, size >> 12, &at))) {

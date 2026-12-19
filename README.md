@@ -60,7 +60,9 @@ XNU 12377（xnu-12377.121.6）+ Darwin 27.2（24B119）用户空间，全程在�
   - **`RAM Partition` 合并为一段**：`0xF4000000 .. 0x280000000`（0x18C000000，6312 MB）一条 `Conv` 描述符，替代原来的
     1 GB `RAM Partition`（0x140000000）+ RamPartitionDxe 后加的两段。原因：DxeCore 的 `AllocateAddress` 不能跨 memory-map entry
     （`CoreConvertPagesEx: covers multiple entries`），而这三段相邻却分属三个 entry；声明成一段后 loader 一次申请拿到 6.19 GB。
-    `DXE Heap`（`0xC0000000`+768 MB）与 `RAM Partition` 之间的 `0xF0000000..0xF4000000`（64 MB）是 `XNU Payload` 保留区。
+    `DXE Heap`（`0xC0000000`+752 MB）与 `RAM Partition` 之间的 `0xEF000000..0xF4000000`（80 MB）是 `XNU Payload` 保留区
+    （原 64 MB 装不下 21.5 MB 内核 + 47 MB 固件 ramdisk = 68.4 MB payload；UEFI 侧 `MemoryMapLib.c`/`BootShim/Makefile`/`XnuLoader.h`/`apply.sh`
+    与 kernel CI 的 `payload-room.py` 一起改成 80 MB）。
   - **`hotdogb.dsc`**：`USE_CUSTOM_DISPLAY_DRIVER=0` —— 不用 Qcom `DisplayDxe`（面板初始化会 fault），由 `SimpleFbDxe` 提供 GOP。
   - **`PILDxe` / `GpiDxe`**：保持启用（恢复原厂顺序）。它们当初 panic 是因为 FV 里缺 `uefiplat.cfg`（UFS 没配好），
     `gen-raw-inc.py` 把 `RawFiles/uefiplat.cfg` 编进 FV 后 UFS 正常；Aloha 的 hotdogb 在同样的 `uefipil.cfg` 下也开着这两个驱动。
@@ -69,11 +71,12 @@ XNU 12377（xnu-12377.121.6）+ Darwin 27.2（24B119）用户空间，全程在�
   - **`Mu_Basecore/`** 下只保留不在 `Resources/MuPatches` 里的 `DebugImageInfo.c`；其余（AsmMacroLib、定时器、UsbBus、BootManagerMenu、AuthService）
     由 `build_uefi.py` 在构建时按 `MuPatches` 打补丁，覆盖上去会让 `git apply` 失败。
 - **`BootShim`**（`files/BootShim/{BootShim.S,Makefile}`）：
-  - `BootShim.S` 把 FD 拷到 `FD_BASE=0x9FC00000`（`FD_SIZE=0x300000`），若 FD 后面跟着 `XNUP` payload（`PAYLOAD_BASE=0xF0000000`）
+  - `BootShim.S` 把 FD 拷到 `FD_BASE=0x9FC00000`（`FD_SIZE=0x300000`），若 FD 后面跟着 `XNUP` payload（`PAYLOAD_BASE=0xEF000000`）
     则一并拷过去再跳转；带 `REQUIRES_KERNEL_HEADER=1` 的 `ARMd` 头。
   - 踩过的坑：`build_uefi.py` 会删掉 `BootShim.bin` 再用 `make REQUIRES_KERNEL_HEADER=1 FD_BASE=… FD_SIZE=…` 重编，
     上游 `Makefile` 不传 `PAYLOAD_BASE`，`#ifdef PAYLOAD_BASE` 整段被编掉（112 字节、不拷 payload）。覆盖层里的 `Makefile`
-    默认 `PAYLOAD_BASE ?= 0xF0000000`；`apply.sh` 会断言 shim 里有 `movz w3, #0x4E58`（XNUP 检查指令），否则拒绝。
+    默认 `PAYLOAD_BASE ?= 0xEF000000`；`apply.sh` 会断言 shim 里有 `movz w3, #0x4E58`（XNUP 检查指令）和
+    `movz x5, #0xEF00, lsl #16`（payload 落点），否则拒绝。
 - 本机 vendor 固件（`uefi/firmware/hotdogb`）随仓库提交，CI 才能全自动；它就是从本机 `xbl.img` 解出的原样文件。
 
 ## 启动流程与镜像
@@ -82,7 +85,7 @@ XNU 12377（xnu-12377.121.6）+ Darwin 27.2（24B119）用户空间，全程在�
    `gzip(BootShim 176 B + SILICIUM_UEFI.fd 3 MB + xnurda.payload)`。
    `xnurda.payload` 由 `mkpayload.py` 打包：`kernel`、`ramdisk`（小镜像 `m1s9.apfs`，4 MB）、`identity`、
    `loader.efi`、`cmdline`、`usb`/`checkpoint`。
-2. ABL → BootShim（FD 拷到 `0x9FC00000`，payload 拷到 `0xF0000000`）→ UEFI SEC/DXE/BDS → `XnuLoaderMain` → loader.efi。
+2. ABL → BootShim（FD 拷到 `0x9FC00000`，payload 拷到 `0xEF000000`）→ UEFI SEC/DXE/BDS → `XnuLoaderMain` → loader.efi。
 3. loader 重新枚举为 fastboot 设备 `xnuloader`。主机：
    `fastboot oem ramdisk` + `fastboot stage <系统镜像>`（> 4 GiB−1 时按 3.5 GiB 分片，后续片用 `oem ramdisk append`）
    → `fastboot oem run 0`。
