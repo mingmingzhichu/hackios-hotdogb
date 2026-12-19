@@ -28,6 +28,20 @@ so the log ends about a minute into the run ("THE KERNEL HUNG on core 400: no si
 thread already uses -- keeps both going; a beat from the thread call too, if it ever comes
 back, is harmless.
 
+4. Write the log back to RAM for the loader reading it live.
+
+The loader reads loader_log, loader_log_len and the ring's position straight from RAM with its caches
+off, while the kernel writes them through its cache: a live look ("oem log" during a run) saw stale
+lengths and pieces of lines, and the last lines of a hung kernel stayed in the caches and were lost.
+Every character written is cleaned to the point of coherency, and the length after each line.
+
+5. Put the memory report in the loader's log too, so a session's log shows how much memory was left
+when the system slowed down or stopped.
+
+6. A 5 s canary thread of its own ("tl: canary N at US, MS ms since the last"): with the other
+timer lines it shows when the kernel stopped running its threads and whether the heartbeat kept
+going while the log did not.
+
 usage: fix-loader-return.py <path to arch/arm64/kernel/loader_return.c>
 """
 import sys
@@ -104,6 +118,33 @@ INIT_NEW = (
     '\t}\n'
     '}\n'
     '\n'
+    '/*\n'
+    ' * hakios: a line every 5 s from a thread of its own, beside the heartbeat the loader watches:\n'
+    ' * with the other threads\' timer lines it shows when the kernel stopped running its threads, and\n'
+    ' * whether the loader\'s heartbeat kept going while this log did not.\n'
+    ' */\n'
+    'static void\n'
+    'hv_hb_canary_thread(void *parameter, wait_result_t result)\n'
+    '{\n'
+    '\tuint64_t beats = 0, last = mach_absolute_time();\n'
+    '\n'
+    '\t(void)parameter;\n'
+    '\t(void)result;\n'
+    '\tfor (;;) {\n'
+    '\t\tchar line[96];\n'
+    '\t\tuint64_t now, ns, since;\n'
+    '\n'
+    '\t\tdelay_for_interval(5, NSEC_PER_SEC);\n'
+    '\t\tnow = mach_absolute_time();\n'
+    '\t\tabsolutetime_to_nanoseconds(now, &ns);\n'
+    '\t\tabsolutetime_to_nanoseconds(now - last, &since);\n'
+    '\t\tsnprintf(line, sizeof(line), "tl: canary %llu at %llu, %llu ms since the last\\n", ++beats, ns / 1000,\n'
+    '\t\t    since / NSEC_PER_MSEC);\n'
+    '\t\tloader_log_line(line);\n'
+    '\t\tlast = now;\n'
+    '\t}\n'
+    '}\n'
+    '\n'
     '__startup_func\n'
     'static void\n'
     'hv_wdt_pet_init(void)\n'
@@ -116,7 +157,141 @@ INIT_NEW = (
     '\tif (kernel_thread_start(hv_wdt_pet_thread, NULL, &thread) == KERN_SUCCESS) {\n'
     '\t\tthread_deallocate(thread);\n'
     '\t}\n'
+    '\tif (kernel_thread_start(hv_hb_canary_thread, NULL, &thread) == KERN_SUCCESS) {\n'
+    '\t\tthread_deallocate(thread);\n'
+    '\t}\n'
     '}\n'
+)
+
+LOG_SYNC_OLD = 'void\nloader_log_putc(char c)\n'
+LOG_SYNC_NEW = (
+    '/*\n'
+    ' * hakios: the loader core reads loader_log, loader_log_len and the ring\'s position straight from\n'
+    ' * RAM with its caches off; the kernel writes them through its cache. Without writing each line\n'
+    ' * back, and the length after it, a live look ("oem log" while the kernel runs) saw old lengths\n'
+    ' * and pieces of lines, and a hung kernel\'s last lines stayed in the caches and were lost.\n'
+    ' */\n'
+    'static void\n'
+    'loader_log_sync(void)\n'
+    '{\n'
+    '\t__asm__ volatile ("dsb sy" ::: "memory");\n'
+    '\t__asm__ volatile ("dc cvac, %0" : : "r" ((uintptr_t)&loader_log_len) : "memory");\n'
+    '\t__asm__ volatile ("dc cvac, %0" : : "r" ((uintptr_t)&loader_log_ring_at) : "memory");\n'
+    '\t__asm__ volatile ("dc cvac, %0" : : "r" ((uintptr_t)&loader_log_wrapped) : "memory");\n'
+    '\t__asm__ volatile ("dsb sy" ::: "memory");\n'
+    '}\n'
+    '\n'
+    'void\nloader_log_putc(char c)\n'
+)
+
+PUTC_OLD = (
+    '\tlocked = loader_log_lock_take();\n'
+    '\tloader_log_put_locked(c);\n'
+    '\tif (locked) {\n'
+)
+PUTC_NEW = (
+    '\tlocked = loader_log_lock_take();\n'
+    '\tloader_log_put_locked(c);\n'
+    '\tloader_log_sync();\n'
+    '\tif (locked) {\n'
+)
+
+LINE_OLD = (
+    '\tfor (; *line != 0; line++) {\n'
+    '\t\tif (*line != \'\\r\') {\n'
+    '\t\t\tloader_log_put_locked(*line);\n'
+    '\t\t}\n'
+    '\t}\n'
+    '\tif (locked) {\n'
+)
+LINE_NEW = (
+    '\tfor (; *line != 0; line++) {\n'
+    '\t\tif (*line != \'\\r\') {\n'
+    '\t\t\tloader_log_put_locked(*line);\n'
+    '\t\t}\n'
+    '\t}\n'
+    '\tloader_log_sync();\n'
+    '\tif (locked) {\n'
+)
+
+PUT_LOCKED_OLD = (
+    'static void\n'
+    'loader_log_put_locked(char c)\n'
+    '{\n'
+    '\tif (!loader_log_linear && !loader_keep_replaying) {\n'
+    '\t\tloader_keep_char(c);\n'
+    '\t}\n'
+    '\tif (loader_log_linear || loader_log_len < LOADER_LOG_HEAD) {\n'
+    '\t\tif (loader_log_len < LOADER_LOG_SIZE) {\n'
+    '\t\t\tloader_log[loader_log_len++] = c;\n'
+    '\t\t}\n'
+    '\t} else {\n'
+    '\t\tloader_log[LOADER_LOG_HEAD + loader_log_ring_at] = c;\n'
+    '\t\tif (++loader_log_ring_at == LOADER_LOG_RING) {\n'
+    '\t\t\tloader_log_ring_at = 0;\n'
+    '\t\t\tloader_log_wrapped = true;\n'
+    '\t\t}\n'
+    '\t\tif (!loader_log_wrapped) {\n'
+    '\t\t\tloader_log_len = LOADER_LOG_HEAD + loader_log_ring_at;\n'
+    '\t\t}\n'
+    '\t}\n'
+    '}\n'
+)
+PUT_LOCKED_NEW = (
+    'static void\n'
+    'loader_log_put_locked(char c)\n'
+    '{\n'
+    '\tuintptr_t at = 0;\n'
+    '\n'
+    '\tif (!loader_log_linear && !loader_keep_replaying) {\n'
+    '\t\tloader_keep_char(c);\n'
+    '\t}\n'
+    '\tif (loader_log_linear || loader_log_len < LOADER_LOG_HEAD) {\n'
+    '\t\tif (loader_log_len < LOADER_LOG_SIZE) {\n'
+    '\t\t\tat = (uintptr_t)&loader_log[loader_log_len];\n'
+    '\t\t\tloader_log[loader_log_len++] = c;\n'
+    '\t\t}\n'
+    '\t} else {\n'
+    '\t\tat = (uintptr_t)&loader_log[LOADER_LOG_HEAD + loader_log_ring_at];\n'
+    '\t\tloader_log[LOADER_LOG_HEAD + loader_log_ring_at] = c;\n'
+    '\t\tif (++loader_log_ring_at == LOADER_LOG_RING) {\n'
+    '\t\t\tloader_log_ring_at = 0;\n'
+    '\t\t\tloader_log_wrapped = true;\n'
+    '\t\t}\n'
+    '\t\tif (!loader_log_wrapped) {\n'
+    '\t\t\tloader_log_len = LOADER_LOG_HEAD + loader_log_ring_at;\n'
+    '\t\t}\n'
+    '\t}\n'
+    '\tif (at != 0) {\n'
+    '\t\t/* (the loader reads the log from RAM with its caches off) */\n'
+    '\t\t__asm__ volatile ("dc cvac, %0" : : "r" (at) : "memory");\n'
+    '\t}\n'
+    '}\n'
+)
+
+MEM_REPORT_OLD = (
+    '\thakios_memory_line(line, sizeof(line));\n'
+    '\tprintf("%s", line);\n'
+    '\tmemory_volatile_surfaces("");\n'
+)
+MEM_REPORT_NEW = (
+    '\thakios_memory_line(line, sizeof(line));\n'
+    '\tprintf("%s", line);\n'
+    '\tloader_log_line(line);          /* (into the loader\'s log as well: a live look shows it) */\n'
+    '\tmemory_volatile_surfaces("");\n'
+)
+
+MEM_SHORT_OLD = (
+    '\thakios_memory_line(line, sizeof(line));\n'
+    '\tprintf("memory short: %s", line);\n'
+    '\tmemory_volatile_surfaces(" (memory short)");\n'
+)
+MEM_SHORT_NEW = (
+    '\thakios_memory_line(line, sizeof(line));\n'
+    '\tprintf("memory short: %s", line);\n'
+    '\tloader_log_line("memory short: ");\n'
+    '\tloader_log_line(line);\n'
+    '\tmemory_volatile_surfaces(" (memory short)");\n'
 )
 
 
@@ -155,5 +330,33 @@ if changed:
 text, changed = replace_once(text, INIT_OLD, INIT_NEW, 'hv_wdt_pet_init', 'hv_wdt_pet_thread(void')
 if changed:
     print(f'{path}: heartbeat and watchdog fed by a 10 s kernel thread')
+
+text, changed = replace_once(text, LOG_SYNC_OLD, LOG_SYNC_NEW, 'loader_log_putc', 'loader_log_sync(void)')
+if changed:
+    print(f'{path}: loader log lines written back to RAM for the loader')
+
+text, changed = replace_once(text, PUTC_OLD, PUTC_NEW, 'loader_log_putc body', 'loader_log_put_locked(c);\n\tloader_log_sync();')
+if changed:
+    print(f'{path}: loader_log_putc writes the log length back')
+
+text, changed = replace_once(text, LINE_OLD, LINE_NEW, 'loader_log_line body',
+                             'loader_log_put_locked(*line);\n\t\t}\n\t}\n\tloader_log_sync();')
+if changed:
+    print(f'{path}: loader_log_line writes the log length back')
+
+text, changed = replace_once(text, PUT_LOCKED_OLD, PUT_LOCKED_NEW, 'loader_log_put_locked',
+                             '(the loader reads the log from RAM with its caches off)')
+if changed:
+    print(f'{path}: each character of the log written back to RAM')
+
+text, changed = replace_once(text, MEM_REPORT_OLD, MEM_REPORT_NEW, 'memory_report',
+                             '/* (into the loader\'s log as well: a live look shows it) */')
+if changed:
+    print(f'{path}: memory report written to the loader log')
+
+text, changed = replace_once(text, MEM_SHORT_OLD, MEM_SHORT_NEW, 'memory_short',
+                             'loader_log_line("memory short: ");')
+if changed:
+    print(f'{path}: memory-short report written to the loader log')
 
 open(path, 'w', encoding='utf-8', newline='').write(text)
