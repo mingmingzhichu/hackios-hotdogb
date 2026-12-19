@@ -33,10 +33,9 @@ back, is harmless.
 The loader reads loader_log, loader_log_len and the ring's position straight from RAM with its caches
 off, while the kernel writes them through its cache: a live look ("oem log" during a run) saw stale
 lengths and pieces of lines, and the last lines of a hung kernel stayed in the caches and were lost.
-Every character written is cleaned to the point of coherency, and the length after each line.
-
-5. Put the memory report in the loader's log too, so a session's log shows how much memory was left
-when the system slowed down or stopped.
+Every character written is cleaned to the point of coherency, and the length at the end of each line
+(not after every character: the first version did the barriers with interrupts off per character and
+also wrote the memory report a second time through loader_log_line; both are gone).
 
 6. A 5 s canary thread of its own ("tl: canary N at US, MS ms since the last"): with the other
 timer lines it shows when the kernel stopped running its threads and whether the heartbeat kept
@@ -192,7 +191,9 @@ PUTC_OLD = (
 PUTC_NEW = (
     '\tlocked = loader_log_lock_take();\n'
     '\tloader_log_put_locked(c);\n'
-    '\tloader_log_sync();\n'
+    '\tif (c == \'\\n\') {\n'
+    '\t\tloader_log_sync();\n'
+    '\t}\n'
     '\tif (locked) {\n'
 )
 
@@ -274,25 +275,14 @@ MEM_REPORT_OLD = (
     '\tprintf("%s", line);\n'
     '\tmemory_volatile_surfaces("");\n'
 )
-MEM_REPORT_NEW = (
-    '\thakios_memory_line(line, sizeof(line));\n'
-    '\tprintf("%s", line);\n'
-    '\tloader_log_line(line);          /* (into the loader\'s log as well: a live look shows it) */\n'
-    '\tmemory_volatile_surfaces("");\n'
-)
+MEM_REPORT_NEW = MEM_REPORT_OLD
 
 MEM_SHORT_OLD = (
     '\thakios_memory_line(line, sizeof(line));\n'
     '\tprintf("memory short: %s", line);\n'
     '\tmemory_volatile_surfaces(" (memory short)");\n'
 )
-MEM_SHORT_NEW = (
-    '\thakios_memory_line(line, sizeof(line));\n'
-    '\tprintf("memory short: %s", line);\n'
-    '\tloader_log_line("memory short: ");\n'
-    '\tloader_log_line(line);\n'
-    '\tmemory_volatile_surfaces(" (memory short)");\n'
-)
+MEM_SHORT_NEW = MEM_SHORT_OLD
 
 
 def replace_once(text, old, new, what, already):
@@ -335,9 +325,9 @@ text, changed = replace_once(text, LOG_SYNC_OLD, LOG_SYNC_NEW, 'loader_log_putc'
 if changed:
     print(f'{path}: loader log lines written back to RAM for the loader')
 
-text, changed = replace_once(text, PUTC_OLD, PUTC_NEW, 'loader_log_putc body', 'loader_log_put_locked(c);\n\tloader_log_sync();')
+text, changed = replace_once(text, PUTC_OLD, PUTC_NEW, 'loader_log_putc body', "if (c == '\\n') {\n\t\tloader_log_sync();")
 if changed:
-    print(f'{path}: loader_log_putc writes the log length back')
+    print(f'{path}: loader_log_putc writes the log length back at each line')
 
 text, changed = replace_once(text, LINE_OLD, LINE_NEW, 'loader_log_line body',
                              'loader_log_put_locked(*line);\n\t\t}\n\t}\n\tloader_log_sync();')
@@ -348,15 +338,5 @@ text, changed = replace_once(text, PUT_LOCKED_OLD, PUT_LOCKED_NEW, 'loader_log_p
                              '(the loader reads the log from RAM with its caches off)')
 if changed:
     print(f'{path}: each character of the log written back to RAM')
-
-text, changed = replace_once(text, MEM_REPORT_OLD, MEM_REPORT_NEW, 'memory_report',
-                             '/* (into the loader\'s log as well: a live look shows it) */')
-if changed:
-    print(f'{path}: memory report written to the loader log')
-
-text, changed = replace_once(text, MEM_SHORT_OLD, MEM_SHORT_NEW, 'memory_short',
-                             'loader_log_line("memory short: ");')
-if changed:
-    print(f'{path}: memory-short report written to the loader log')
 
 open(path, 'w', encoding='utf-8', newline='').write(text)
