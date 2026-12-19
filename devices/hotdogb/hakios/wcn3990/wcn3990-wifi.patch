@@ -973,7 +973,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	lck_mtx_unlock(&qrtr_lock);
  }
  
-@@ -2967,26 +3157,1036 @@
+@@ -2967,26 +3157,1038 @@
  
  static uint32_t wlfw_node, wlfw_port;
  static volatile uint32_t wlfw_answer;           /* bytes of an answer received; 0: none */
@@ -1209,6 +1209,8 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
 +mpss_storage_prepare(void)
 +{
 +	static const char *const files[] = { "nv-modemst1", "nv-modemst2", "nv-fsg", "nv-fsc" };
++	/* hotdogb's GPT: modemst1, modemst2 and fsg are 2 MB each, fsc 128 KB (raphael: 8 MB and 256 KB) */
++	static const uint32_t sizes[] = { 0x200000, 0x200000, 0x200000, 0x20000 };
 +	uint64_t pool_bytes = 0;
 +	const uint8_t *pool = image_file("0-rmtfs-ram", &pool_bytes);
 +	vm_offset_t cached = ((vm_offset_t)pool + PAGE_MASK) & ~PAGE_MASK;
@@ -1217,7 +1219,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
 +	for (unsigned i = 0; i < 4; i++) {
 +		uint64_t size = 0;
 +		const uint8_t *data = image_file(files[i], &size);
-+		uint32_t expected = i == 3 ? 0x40000 : 0x800000;
++		uint32_t expected = sizes[i];
 +		if (!data || size != expected || !(rmtfs.files[i].data = kalloc_data(size, Z_WAITOK))) return false;
 +		memcpy(rmtfs.files[i].data, data, size); rmtfs.files[i].size = (uint32_t)size;
 +	}
@@ -2013,7 +2015,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /* ---- step 15: the exchange with the Wi-Fi firmware's service ---------------------------------------- */
  
  static const uint8_t *image_file(const char *name, uint64_t *size);
-@@ -2997,8 +4197,6 @@
+@@ -2997,8 +4199,6 @@
  	return image_file(name, size);
  }
  
@@ -2022,7 +2024,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /*
   * With wifi_lx: ath11k itself in place of the stand-in. Its qmi.c has the exchange, core.c asks
   * for mission mode with the configuration ce.c and hal.c work out (the shadow registers), has
-@@ -3078,7 +4276,8 @@
+@@ -3078,7 +4278,8 @@
  {
  	int error;
  
@@ -2032,7 +2034,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	    "REGISTERS ARE WRITTEN, by ce.c and hal.c: the copy engines' rings (every write is said as it is made)" :
  	    "hand the firmware to ath11k itself: its own exchange up to mission mode; the radio's registers are neither read "
  	    "nor written (wifi_lx=1), and nothing is written but datagrams");
-@@ -3243,6 +4442,10 @@
+@@ -3243,6 +4444,10 @@
  		return false;
  	}
  	PE_parse_boot_argn("wifi_listen", &seconds, sizeof(seconds));
@@ -2043,7 +2045,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	announce("listen for QRTR on the channel: the DSP's hello is answered with ours, its services are written down; and a "
  	    "port of ours looks the Wi-Fi firmware's service up, as the radio's driver will");
  	port = qrtr_open(wlfw_receive, wlfw_service, NULL);
-@@ -3259,6 +4462,16 @@
+@@ -3259,6 +4464,16 @@
  	printf("wifi: %u: QRTR: the DSP is node %u; hellos from it %u; datagrams received %u, sent %u; services it has told of: "
  	    "%u; the Wi-Fi firmware's service: %s\n", step, qrtr_peer, qrtr_hellos, qrtr_in, qrtr_out, services, wlfw_port != 0 ?
  	    "THERE" : "NOT THERE");
@@ -2060,7 +2062,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	if (wlfw_port != 0 && PE_parse_boot_argn("wifi_ask", &ask, sizeof(ask)) && ask) {
  		/*
  		 * A question the service answers without having been told anything first? A QMI request is
-@@ -3318,6 +4531,9 @@
+@@ -3318,6 +4533,9 @@
  	scr0 = get(&apps_smmu, "scr0", SMMU_SCR0);
  	idr0 = get(&apps_smmu, "idr0", SMMU_IDR0);
  	idr1 = get(&apps_smmu, "idr1", SMMU_IDR1);
@@ -2070,7 +2072,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	matches = idr0 & 0xff;
  	printf("wifi: 0: the SMMU is %s; %u stream match registers, %u contexts; a stream nobody matches %s\n", scr0 & 1 ? "OFF" : "on",
  	    matches, idr1 & 0xff, scr0 & 1u << 10 ? "faults" : "passes untranslated");
-@@ -3662,6 +4878,22 @@
+@@ -3662,6 +4880,22 @@
  	radio_space.on = radio_space.left_over = false;
  }
  
@@ -2093,7 +2095,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  /*
   * For the driver (board/lx.c): memory of ours that the radio is to see, at the address
   * returned. Without wifi_smmu=2 it has an address and the radio is shown nothing.
-@@ -3778,6 +5010,10 @@
+@@ -3778,6 +5012,10 @@
  const uint8_t *
  hakios_wifi_driver_file(const char *name, uint64_t *size)
  {
@@ -2104,7 +2106,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	const char *const files[][2] = { { "board.bin", hakios_board()->wifi.board_data }, { "regdb.bin", hakios_board()->wifi.regdb } };
  	const char *last = strrchr(name, '/');
  
-@@ -3800,6 +5036,7 @@
+@@ -3800,6 +5038,7 @@
  bool
  hakios_wifi_radio_address(uint8_t *address)
  {
@@ -2112,7 +2114,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  	char text[32] = "";
  	uint8_t bytes[6];
  	unsigned count = 0, digits = 0, value = 0;
-@@ -3969,6 +5206,7 @@
+@@ -3969,6 +5208,7 @@
  		dsp_shutdown("the steps are over");
  	}
  	if (!dsp_started) {
@@ -2120,7 +2122,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		radio_space_off();              /* (if the DSP could not be shut down in order: all the same) */
  	}
  	lck_mtx_unlock(&dsp_lock);
-@@ -4044,6 +5282,7 @@
+@@ -4044,6 +5284,7 @@
  	}
  	for (unsigned i = 0; i < sizeof(needed) && failed == 0; i++) {
  		step = needed[i];
@@ -2128,7 +2130,7 @@ diff --git a/drivers/board/wifi.c b/drivers/board/wifi.c
  		if (ending) {
  			failed = step;                  /* (the run ends: not a step more) */
  			break;
-@@ -4095,6 +5334,68 @@
+@@ -4095,6 +5336,68 @@
  		printf("wifi: wifi=%u is not understood: wifi=1 turns the radio on, wifi_step=N goes the first N steps of that\n", on);
  		return;
  	}
