@@ -1,5 +1,5 @@
 diff --git a/drivers/board/adreno.c b/drivers/board/adreno.c
-index bda3ac3..1a2e222 100644
+index bda3ac3..ab404c7 100644
 --- a/drivers/board/adreno.c
 +++ b/drivers/board/adreno.c
 @@ -116,6 +116,9 @@
@@ -718,11 +718,18 @@ index bda3ac3..1a2e222 100644
  	/* where the steps read it from: the profile's firmware directory (gpu { } firmware) */
  	const char *directory = gpu_profile ? gpu_profile->firmware_directory : "fw";
  	const char *missing = NULL;
-@@ -4589,6 +4777,7 @@ hakios_adreno_init(void)
+@@ -4589,6 +4777,14 @@ hakios_adreno_init(void)
  		printf("adreno: disabled: the board lists \"gpu-a660\" but its board.dts has no usable gpu { } section\n");
  		return;
  	}
 +	a640 = gpu_profile->chip_id == 0x06040001u;
++	if (a640) {
++		/* The SM8150's GPU SMMU (MMU-500, 8 pages of 4K registers either side): 0x10000 of
++		 * registers, half of the 0x20000 window the stock DT gives kgsl-iommu; its IDR1 names
++		 * 8 pages and step 8 checks the layout against this (raphael overrides it the same way). */
++		smmu.size = 0x10000;
++	}
++
  	if (!blocks_of_board()) {
  		printf("adreno: disabled: the SoC file does not say where the GPU's blocks are (adreno { }, clocks { }, rpmh { })\n");
  		gpu_profile = NULL;
