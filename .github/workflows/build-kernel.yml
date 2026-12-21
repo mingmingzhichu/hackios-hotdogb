@@ -240,13 +240,6 @@ jobs:
             xnu-12377-hakios/BUILD/**/*.log
           if-no-files-found: ignore
 
-      - name: Upload kernel binary (cctools-linked, phone-ready)
-        uses: actions/upload-artifact@v4
-        with:
-          name: hotdogb-kernel
-          path: |
-            ${{ steps.kern.outputs.path }}
-
       - name: Upload XNUP payload
         uses: actions/upload-artifact@v4
         with:
@@ -310,6 +303,41 @@ jobs:
             inj-obj/*.dylib
             inj-obj/HakiosAudio
           if-no-files-found: ignore
+
+      - name: Build the Arcturus Engine Metal plug-in (ArcturusEngine for 24B119)
+        working-directory: hakios
+        run: |
+          # The Metal device CoreAnimation takes in backboardd with gpu=1 metal=1:
+          # graphics/arcturus/runtime/ArcturusEngineCA.m + ca_paths.c over the Arcturus Engine
+          # static library and Mesa's AIR->NIR->ir3 compiler (graphics/arcturus/tools/mk-mesa.sh),
+          # linked arm64e into $OBJ/ArcturusEngine. The small image installs it as
+          # /hakios/lib/ArcturusEngine.bundle (HakiosMetal.bundle -> ArcturusEngine.bundle);
+          # the system image's /System/Library/Extensions/HakiosMetal.bundle links to it.
+          brew install meson ninja bison flex
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nsysctl -n hw.ncpu\n' > "$RUNNER_TEMP/bin/nproc"
+          chmod +x "$RUNNER_TEMP/bin/nproc"
+          export PATH="$RUNNER_TEMP/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
+          export DARWIN_SDK="$PWD/theos-sdks/iPhoneOS16.5.sdk"
+          export LDID="$(command -v ldid)"
+          export BUILD=24B119
+          export OBJ="$GITHUB_WORKSPACE/inj-obj"
+          export HAKIOS_BOARD=hotdogb
+          bash darwin/userland/arcturus.sh
+          python3 "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/fix-dylibs.py" "$OBJ/ArcturusEngine"
+          "$(command -v ldid)" -S "$OBJ/ArcturusEngine"
+          file "$OBJ/ArcturusEngine"
+          ls -la "$OBJ/ArcturusEngine"
+
+      - name: Upload kernel binary (cctools-linked, phone-ready) with ArcturusEngine
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-kernel
+          path: |
+            ${{ steps.kern.outputs.path }}
+            inj-obj/ArcturusEngine
+          if-no-files-found: error
 
       # The two freestanding programs of the small image (/dev/md1): stage0, which the system
       # image keeps as /sbin/launchd, mounts md1 on /hakios and execs the init in it; and init,
