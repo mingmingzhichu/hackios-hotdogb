@@ -68,6 +68,8 @@
 	smmu {
 		apps = <0x15000000>;            // apps_smmu (the vendor's apps-smmu@15000000; Linux's iommu@15000000)
 		wifi-stream = <0x640 0x1>;      // wifi@18800000 iommus = <&apps_smmu 0x640 0x1>
+		audio-stream = <0x1b21 0x0>;    // qcom,msm-audio-ion iommus = <&apps_smmu 0x1b21 0>: the stream the audio
+		                                // DSP reads the samples on (stock DT qcom,msm-audio-apr/qcom,msm-audio-ion)
 	};
 
 	// The GPU, for the feature "gpu-a660" (the driver is of the A660 family: 630, 640, 650, 660 ...).

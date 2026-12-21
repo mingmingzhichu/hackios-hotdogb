@@ -77,6 +77,13 @@ jobs:
           # register values and TSENS0/15 + TSENS1/11 for the temperature line.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/gpu_a640.patch"
 
+      - name: Apply the SM8150 audio DSP (ADSP) port
+        run: |
+          # The SM8150 has no IPCC: the audio DSP is rung through the APCS mailbox and its rings
+          # arrive on GIC SPI 156 (GLINK) and 158 (SMP2P). adsp.c's doorbells ring and hear by APCS
+          # when the board's SoC is sm8150; the rest is adsp.c as it was.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/adsp_sm8150.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb

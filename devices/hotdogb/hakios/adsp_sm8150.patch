@@ -1,0 +1,302 @@
+diff --git a/drivers/board/adsp.c b/drivers/board/adsp.c
+index 26f43a2..80cd9ed 100644
+--- a/drivers/board/adsp.c
++++ b/drivers/board/adsp.c
+@@ -452,6 +452,113 @@ static struct block aoss = { "mailbox", 0, 0x400 };              /* where: the S
+ 
+ static struct block ipcc = { "ipcc", 0, 0x1000 };                /* where: the SoC file's ipc { }, at the start */
+ 
++/*
++ * SM8150 has no IPCC: its processors are rung through the APCS mailbox instead (mailbox@17c00000,
++ * +0xc: one bit per channel -- 0 the always-on processor, 8 the audio DSP's GLINK, 10 its SMP2P;
++ * the stock tree's qcom,glink/adsp mboxes = <&apcs 8>, qcom,smp2p-adsp qcom,ipc = <&apcs 0 10>),
++ * and their rings arrive on GIC SPIs of their own (qcom,glink/adsp interrupt <GIC_SPI 156>,
++ * qcom,smp2p-adsp <GIC_SPI 158>). wifi.c rings the modem's the same way on this SoC.
++ */
++static bool apcs;                       /* set in hakios_adsp_init() from the board's soc ("sm8150") */
++#define APCS_GLINK              8u
++#define APCS_SMP2P              10u
++#define APCS_PHYS               0x17c00000u
++#define DOORBELL_GLINK_SPI      156u
++#define DOORBELL_SMP2P_SPI      158u
++#define DOORBELL_GLINK_INTID    (32 + DOORBELL_GLINK_SPI)
++#define DOORBELL_SMP2P_INTID    (32 + DOORBELL_SMP2P_SPI)
++
++extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
++extern void gic_v3_spi_mask(uint32_t intid);
++extern void gic_v3_spi_detach(uint32_t intid);
++
++static bool doorbell_irq_attached;
++static uint32_t doorbell_irq_glink, doorbell_irq_smp2p;     /* rings taken in interrupt context, not counted yet */
++
++static void
++doorbell_interrupt(__unused void *context, uint32_t intid)
++{
++	if (intid == DOORBELL_GLINK_INTID) {
++		os_atomic_inc(&doorbell_irq_glink, relaxed);
++	} else {
++		os_atomic_inc(&doorbell_irq_smp2p, relaxed);
++	}
++}
++
++static bool
++doorbell_irq_start(void)
++{
++	kern_return_t kr;
++
++	if (doorbell_irq_attached) {
++		return true;
++	}
++	if ((kr = gic_v3_spi_attach(DOORBELL_GLINK_INTID, true, doorbell_interrupt, NULL)) != KERN_SUCCESS) {
++		printf("adsp: the audio DSP's GLINK interrupt (GIC INTID %u, SPI %u) could not be had: %d; the doorbells are polled\n",
++		    DOORBELL_GLINK_INTID, DOORBELL_GLINK_SPI, kr);
++		return false;
++	}
++	if ((kr = gic_v3_spi_attach(DOORBELL_SMP2P_INTID, true, doorbell_interrupt, NULL)) != KERN_SUCCESS) {
++		printf("adsp: the audio DSP's SMP2P interrupt (GIC INTID %u, SPI %u) could not be had: %d; the doorbells are polled\n",
++		    DOORBELL_SMP2P_INTID, DOORBELL_SMP2P_SPI, kr);
++		gic_v3_spi_mask(DOORBELL_GLINK_INTID);
++		gic_v3_spi_detach(DOORBELL_GLINK_INTID);
++		return false;
++	}
++	doorbell_irq_attached = true;
++	printf("adsp: the audio DSP's incoming doorbells: GIC SPI %u (GLINK) and %u (SMP2P), edge-triggered, taken\n",
++	    DOORBELL_GLINK_SPI, DOORBELL_SMP2P_SPI);
++	return true;
++}
++
++static void
++doorbell_irq_stop(void)
++{
++	if (!doorbell_irq_attached) {
++		return;
++	}
++	doorbell_irq_attached = false;
++	gic_v3_spi_mask(DOORBELL_GLINK_INTID);
++	gic_v3_spi_mask(DOORBELL_SMP2P_INTID);
++	gic_v3_spi_detach(DOORBELL_GLINK_INTID);
++	gic_v3_spi_detach(DOORBELL_SMP2P_INTID);
++	printf("adsp: the audio DSP's two doorbell lines are given back as they were found\n");
++}
++
++static void
++need_ipcc(void)
++{
++	if (!apcs && ipcc.base == 0) {
++		need(&ipcc);
++	}
++}
++
++static void
++apcs_ring(uint32_t bit)
++{
++	static vm_offset_t apcs_base;
++
++	if (apcs_base == 0) {
++		apcs_base = ml_io_map(APCS_PHYS, 0x1000);
++	}
++	if (apcs_base != 0) {
++		hakios_barrier();
++		wr(apcs_base + 0xc, 1u << bit);
++	}
++}
++
++/* Ring the audio DSP's doorbell: signal is IPCC_GLINK or IPCC_SMP2P. */
++static void
++ring_dsp(uint32_t signal)
++{
++	if (apcs) {
++		apcs_ring(signal == IPCC_SMP2P ? APCS_SMP2P : APCS_GLINK);
++		return;
++	}
++	need_ipcc();
++	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | signal);
++}
++
+ static struct {
+ 	uint32_t glink, smp2p, said;
+ 	uint64_t since;
+@@ -465,6 +572,27 @@ static struct {
+ static void
+ doorbells(void)
+ {
++	if (apcs) {
++		uint32_t glink = os_atomic_xchg(&doorbell_irq_glink, 0, relaxed);
++		uint32_t smp2p = os_atomic_xchg(&doorbell_irq_smp2p, 0, relaxed);
++
++		doorbell.glink += glink;
++		doorbell.smp2p += smp2p;
++		while ((glink || smp2p) && doorbell.said < 24) {
++			uint64_t now = now_us() - doorbell.since;
++			bool is_glink = glink != 0;
++
++			if (is_glink) {
++				glink--;
++			} else {
++				smp2p--;
++			}
++			doorbell.said++;
++			printf("adsp: doorbell: +%llu.%03llu ms: %s ring of the audio DSP (APCS, GIC SPI %u); heard\n", now / 1000,
++			    now % 1000, is_glink ? "GLINK" : "SMP2P", is_glink ? DOORBELL_GLINK_SPI : DOORBELL_SMP2P_SPI);
++		}
++		return;
++	}
+ 	for (unsigned i = 0; i < 8; i++) {
+ 		uint32_t who = rd(ipcc.base + IPCC_RECEIVED);
+ 
+@@ -501,6 +629,11 @@ mailbox_wait(uint32_t offset, uint32_t value, uint32_t ms)
+ static void
+ ring_aop(void)
+ {
++	if (apcs) {
++		apcs_ring(0);           /* channel 0: the always-on processor */
++		return;
++	}
++	need_ipcc();
+ 	wr(ipcc.base + IPCC_SEND, IPCC_AOP << 16 | 0);
+ }
+ 
+@@ -511,7 +644,7 @@ mailbox_open(void)
+ 	uint32_t box, size;
+ 
+ 	need(&aoss);
+-	need(&ipcc);
++	need_ipcc();
+ 	if (get(&aoss, "magic", QMP_MAGIC) != QMP_MAGIC_VALUE || get(&aoss, "version", QMP_VERSION) != 1) {
+ 		printf("adsp: %u: not a mailbox this knows\n", step);
+ 		return false;
+@@ -767,8 +900,13 @@ step_survey(void)
+ 	    smem_item(ITEM_SMP2P_OURS, &size) ? "there" : "not there", smem_item(478, &size) ? "there" : "NOT THERE",
+ 	    smem_item(479, &size) ? "there" : "NOT THERE", smem_item(480, &size) ? "there" : "not there (the DSP makes it)");
+ 	show_crash_reason();
+-	need(&ipcc);
+-	printf("adsp: %u: the doorbells say %#x\n", step, rd(ipcc.base + IPCC_RECEIVED));
++	if (apcs) {
++		printf("adsp: %u: the doorbells: no IPCC on this SoC; the DSP rings through APCS (GIC SPI %u, %u)\n", step,
++		    DOORBELL_GLINK_SPI, DOORBELL_SMP2P_SPI);
++	} else {
++		need_ipcc();
++		printf("adsp: %u: the doorbells say %#x\n", step, rd(ipcc.base + IPCC_RECEIVED));
++	}
+ 	return smem_partition(SMEM_US, SMEM_ADSP, &size, &size) != 0;
+ }
+ 
+@@ -1091,7 +1229,7 @@ dsp_listen(const struct smp2p *theirs)
+ 		    step, theirs->flags, smp2p_restart_acked);
+ 		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
+ 		hakios_barrier();
+-		wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
++		ring_dsp(IPCC_SMP2P);
+ 	}
+ }
+ 
+@@ -1122,14 +1260,14 @@ dsp_ask_to_stop(uint32_t bound_ms)
+ 		printf("adsp: %u: the DSP is not asked to stop first: its entry says %#x, not \"up\"\n", step, state);
+ 		return false;
+ 	}
+-	need(&ipcc);
++	need_ipcc();
+ 	value_at = at + SMP2P_AT_VALUE((uint32_t)entry);
+ 	printf("adsp: %u: about to ask the DSP to stop: bit 0 of our entry \"%s\" at %#lx, and its SMP2P doorbell\n", step,
+ 	    OUR_ENTRY_STOP, SMEM_PHYS + value_at);
+ 	snprintf(last_write, sizeof(last_write), "step %u asked the audio DSP to stop", step);
+ 	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
+ 	hakios_barrier();
+-	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
++	ring_dsp(IPCC_SMP2P);
+ 	asked = now = now_us();
+ 	while (now - asked < bound_ms * 1000ull) {
+ 		if (dsp_words(&theirs) && (dsp_state(&theirs) & (DSP_STOP_ACK | DSP_FATAL))) {
+@@ -1144,7 +1282,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
+ 	    (now - asked) % 1000, state);
+ 	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
+ 	hakios_barrier();
+-	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
++	ring_dsp(IPCC_SMP2P);
+ 	return (state & DSP_STOP_ACK) != 0;
+ }
+ 
+@@ -1169,9 +1307,13 @@ dsp_shutdown(const char *why)
+ 		return false;
+ 	}
+ 	printf("adsp: %u: THE AUDIO DSP IS SHUT DOWN\n", step);
+-	need(&ipcc);
+-	wr(ipcc.base + IPCC_DISABLE, IPCC_LPASS << 16 | IPCC_SMP2P);
+-	wr(ipcc.base + IPCC_DISABLE, IPCC_LPASS << 16 | IPCC_GLINK);   /* (both of the two step 7 listened for) */
++	if (apcs) {
++		doorbell_irq_stop();
++	} else {
++		need_ipcc();
++		wr(ipcc.base + IPCC_DISABLE, IPCC_LPASS << 16 | IPCC_SMP2P);
++		wr(ipcc.base + IPCC_DISABLE, IPCC_LPASS << 16 | IPCC_GLINK);   /* (both of the two step 7 listened for) */
++	}
+ 	doorbells();
+ 	dsp_started = false;
+ 	mailbox_send("{class: image, res: load_state, name: adsp, val: off}");
+@@ -1414,8 +1556,7 @@ step_our_item(void)
+ 	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
+ 	hakios_barrier();
+ 	smp2p_agreed = smp2p_restart_acks = smp2p_restart_acked = false;
+-	need(&ipcc);
+-	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
++	ring_dsp(IPCC_SMP2P);
+ 	if (!smem_peek(our_item, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC || smp2p_entry(&ours, OUR_ENTRY_STOP) < 0) {
+ 		printf("adsp: %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
+ 		return false;
+@@ -1453,12 +1594,16 @@ step_start(void)
+ 	have = dsp_words(&last);
+ 	announce("listen for the audio DSP's doorbells, ask RPMh for its rails, tell the always-on processor that its image is "
+ 	    "loaded, and ask TrustZone to authenticate the image and let the DSP out of reset");
+-	need(&ipcc);
+-	for (unsigned i = 0; i < 8 && (rang = rd(ipcc.base + IPCC_RECEIVED)) != IPCC_NOBODY && rang >> 16 == IPCC_LPASS; i++) {
+-		put(&ipcc, "heard", IPCC_CLEAR, rang);
++	if (apcs) {
++		(void)doorbell_irq_start();
++	} else {
++		need_ipcc();
++		for (unsigned i = 0; i < 8 && (rang = rd(ipcc.base + IPCC_RECEIVED)) != IPCC_NOBODY && rang >> 16 == IPCC_LPASS; i++) {
++			put(&ipcc, "heard", IPCC_CLEAR, rang);
++		}
++		put(&ipcc, "listened for", IPCC_ENABLE, IPCC_LPASS << 16 | IPCC_SMP2P);
++		put(&ipcc, "listened for", IPCC_ENABLE, IPCC_LPASS << 16 | IPCC_GLINK);
+ 	}
+-	put(&ipcc, "listened for", IPCC_ENABLE, IPCC_LPASS << 16 | IPCC_SMP2P);
+-	put(&ipcc, "listened for", IPCC_ENABLE, IPCC_LPASS << 16 | IPCC_GLINK);
+ 	bzero(&doorbell, sizeof(doorbell));
+ 	lck_mtx_lock(&dsp_lock);
+ 	if (!rails(384)) {
+@@ -1731,7 +1876,7 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
+ 	hakios_barrier();
+ 	smem_poke(glink.descriptor + GLINK_OUR_HEAD, glink_queue_after(head, padded, glink.ours_size));
+ 	hakios_barrier();
+-	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_GLINK);
++	ring_dsp(IPCC_GLINK);
+ 	glink.said++;
+ 	return true;
+ }
+@@ -2000,7 +2145,7 @@ glink_pump(void)
+ 		}
+ 		case GLINK_READ_NOTIFY:
+ 			glink_advance(length);
+-			wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_GLINK);
++			ring_dsp(IPCC_GLINK);
+ 			break;
+ 		case GLINK_CLOSE:
+ 			glink_advance(length);
+@@ -3334,6 +3479,7 @@ hakios_adsp_init(void)
+ 	uint32_t on = 0;
+ 	thread_t thread;
+ 
++	apcs = board->soc != NULL && strcmp(board->soc, "sm8150") == 0;
+ 	PE_parse_boot_argn("adsp_step", &last_step, sizeof(last_step));
+ 	if (last_step == 0 && (!PE_parse_boot_argn("adsp", &on, sizeof(on)) || on != 1)) {
+ 		return;
+@@ -3344,7 +3490,7 @@ hakios_adsp_init(void)
+ 		    "an adsp { } section\n");
+ 		return;
+ 	}
+-	if (board->rpmh.cmd_db == 0 || board->rpmh.rsc == 0 || board->ipc.aoss == 0 || board->ipc.ipcc == 0 ||
++	if (board->rpmh.cmd_db == 0 || board->rpmh.rsc == 0 || board->ipc.aoss == 0 || (!apcs && board->ipc.ipcc == 0) ||
+ 	    board->ipc.smem == 0 || board->ipc.smem_lock == 0) {
+ 		printf("adsp: disabled: the SoC file does not say where RPMh and the way to the other processors are (rpmh { }, "
+ 		    "ipc { }): the DSP's supplies are asked for there, and the DSP is talked to through it\n");
