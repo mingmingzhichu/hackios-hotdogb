@@ -84,6 +84,15 @@ jobs:
           # when the board's SoC is sm8150; the rest is adsp.c as it was.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/adsp_sm8150.patch"
 
+      - name: Apply the 90 Hz panel timing switch
+        run: |
+          # Samsung sofef03f_m's timing@1: board.dts backlight { hz = <90> } asks for it. backlight.c sends
+          # the DCS timing-switch packets (F0 5A 5A; 60 10; F0 A5 A5) at start (panel_hz=60 leaves timing@0),
+          # exports hakios_panel_hz() and drivers.c starts it before the backlight; MiniIOMobileFramebuffer's
+          # refreshHz() reports the panel's own rate to Darwin (fb_hz= still overrides it); tools/boards.py
+          # learns the backlight { hz } field and board.h its panel_hz.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/panel90.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb

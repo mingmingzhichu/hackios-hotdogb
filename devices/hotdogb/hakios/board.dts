@@ -24,6 +24,8 @@
 		max = <1023>;
 		bytes = <2>;
 		byte-order = "lsb-first";
+		hz = <90>;              // the panel's timing@1: switched at start by its DCS timing-switch
+		                        // command (F0 5A 5A; 60 10; F0 A5 A5); panel_hz=60 leaves timing@0
 	};
 
 	// The GPU: an Adreno 640 (chip id 0x06040001, stock DT qcom,chipid = <0x6040001>; revision 6.4.0.1,

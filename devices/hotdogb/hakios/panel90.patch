@@ -1,0 +1,343 @@
+diff --git a/drivers/board/backlight.c b/drivers/board/backlight.c
+index 8502351..4f8ac1b 100644
+--- a/drivers/board/backlight.c
++++ b/drivers/board/backlight.c
+@@ -307,9 +307,15 @@ dcs_start(void)
+ {
+ 	uint32_t version, control;
+ 
+-	gcc = ml_io_map(profile.gcc, 0x80000);
+-	dispcc = ml_io_map(profile.dispcc, 0x4000);
+-	dsi = ml_io_map(profile.dsi, DSI_SIZE);
++	if (gcc == 0) {
++		gcc = ml_io_map(profile.gcc, 0x80000);
++	}
++	if (dispcc == 0) {
++		dispcc = ml_io_map(profile.dispcc, 0x4000);
++	}
++	if (dsi == 0) {
++		dsi = ml_io_map(profile.dsi, DSI_SIZE);
++	}
+ 	if (!dsi_reachable(mode >= 2)) {
+ 		say("backlight: dcs: the display block is off or its registers have no clock%s: nothing done\n",
+ 		    mode >= 2 ? "" : " (backlight=1 turns none on)");
+@@ -369,24 +375,25 @@ int_clear(uint32_t bits)
+ static bool found_known, found_cmd_mode;
+ static uint32_t found_dma_control;
+ 
++/* the controller switched off: nothing more is sent this run */
+ static bool
+-dcs_send(uint32_t raw)
++dsi_controller_on(void)
+ {
+-	uint32_t words[4], length = 0, control, dma_control;
+-	unsigned n = bl_dcs_brightness_words(raw, profile.bytes, profile.little_endian, 0, words, &length);
+-	bool sent, error;
+-	uint64_t began = now_us();
++	return (rd(dsi + DSI_CTRL) & DSI_CTRL_ENABLE) != 0;
++}
++
++/*
++ * One command's words into the controller's FIFO, and the wait for it to go: `n` words (an even
++ * number), `length` bytes as DSI_DMA_CMD_LENGTH takes them. The controller is on and reachable
++ * (the caller has looked). Returns whether the controller said the command went.
++ */
++static bool
++dsi_cmd_fifo_send(const uint32_t words[4], unsigned n, uint32_t length)
++{
++	uint32_t control, dma_control;
++	bool sent;
+ 
+-	/* (`broken' is the caller's to look at: the run's end tries once more even so) */
+-	if (n == 0 || !dsi_reachable(true)) {
+-		return false;
+-	}
+ 	control = rd(dsi + DSI_CTRL);
+-	if (!(control & DSI_CTRL_ENABLE)) {
+-		say("backlight: dcs: the controller has been switched off: no more commands this run\n");
+-		broken = true;
+-		return false;
+-	}
+ 	if (profile.video_mode) {
+ 		/* between two frames: the end of one, then the command in the blanking after it */
+ 		int_clear(INT_VIDEO_DONE);
+@@ -437,6 +444,26 @@ dcs_send(uint32_t raw)
+ 		wr(dsi + DSI_CTRL, rd(dsi + DSI_CTRL) & ~DSI_CTRL_CMD_MODE);
+ 	}
+ 	int_clear(INT_CMD_DMA_DONE);
++	return sent;
++}
++
++static bool
++dcs_send(uint32_t raw)
++{
++	uint32_t words[4], length = 0;
++	unsigned n = bl_dcs_brightness_words(raw, profile.bytes, profile.little_endian, 0, words, &length);
++	bool sent, error;
++
++	/* (`broken' is the caller's to look at: the run's end tries once more even so) */
++	if (n == 0 || !dsi_reachable(true)) {
++		return false;
++	}
++	if (!dsi_controller_on()) {
++		say("backlight: dcs: the controller has been switched off: no more commands this run\n");
++		broken = true;
++		return false;
++	}
++	sent = dsi_cmd_fifo_send(words, n, length);
+ 	if (!sent) {
+ 		/* (one may be lost to a moment's trouble; more in a row and the controller is not listening) */
+ 		broken = broken || ++unsent >= DCS_UNSENT_MAX;
+@@ -451,10 +478,121 @@ dcs_send(uint32_t raw)
+ 		say("backlight: dcs: the controller reports an error after brightness %u (int %#x)\n", raw, rd(dsi + DSI_INT_CTRL));
+ 	}
+ 	error_said = error;
+-	(void)began;
+ 	return true;
+ }
+ 
++/* ---- the panel's own refresh ---------------------------------------------------------------------- */
++
++/*
++ * The panel has two timings in the stock tree (samsung sofef03f_m: timing@0 at 60 Hz with vfront
++ * 0x4b8, timing@1 at 90 Hz with vfront 0x04), and the firmware leaves it in the first. It is a
++ * command-mode panel: it paces its own readouts, and its DCS timing-switch command is what moves
++ * it: F0 5A 5A (page unlock), 60 10 (timing@1; 60 00 returns to timing@0), F0 A5 A5 (page lock).
++ * The controller's own configuration stays as it is; the display driver reads the new period off
++ * the panel's readout counters (fb_scan) and reports it to Darwin (refreshHz() -> hakios_panel_hz()).
++ *
++ * Board data: backlight { hz = <90> } (board.h panel_hz); boot-arg panel_hz=60 or 90 overrides it.
++ */
++static uint32_t panel_hz = 60;          /* 60 (as the firmware left it) or 90 after a successful switch */
++
++uint32_t
++hakios_panel_hz(void)
++{
++	return panel_hz;
++}
++
++/*
++ * One DCS packet as the stock tree's timing-switch command has them, all long writes (DT 0x39):
++ * the packet length (2 or 3 bytes), then the bytes themselves (39 01 00 00 00 00 02 60 10 and
++ * its like). Two FIFO words hold the header and the payload, padded with 0xff to the word.
++ */
++static bool
++panel_dcs_packet(const uint8_t *data, unsigned len)
++{
++	uint32_t words[4], length = 8;
++	uint8_t b[16];
++	unsigned n = 2;
++
++	if (len < 2 || len > 3) {
++		return false;
++	}
++	for (unsigned i = 0; i < sizeof(b); i++) {
++		b[i] = 0xff;
++	}
++	b[0] = (uint8_t) len;
++	b[1] = 0;
++	b[2] = DSI_DT_DCS_LONG_WRITE;
++	b[3] = DSI_CMD_LAST | DSI_CMD_LONG;
++	for (unsigned i = 0; i < len; i++) {
++		b[4 + i] = data[i];
++	}
++	for (unsigned i = 0; i < n; i++) {
++		words[i] = (uint32_t) b[4 * i] | (uint32_t) b[4 * i + 1] << 8 | (uint32_t) b[4 * i + 2] << 16 |
++		    (uint32_t) b[4 * i + 3] << 24;
++	}
++	if (n & 1) {
++		words[n++] = 0;
++	}
++	if (!dsi_reachable(true) || !dsi_controller_on()) {
++		return false;
++	}
++	return dsi_cmd_fifo_send(words, n, length);
++}
++
++/*
++ * The panel's refresh at start: if the board (or boot-arg panel_hz=) asks for 90 Hz, the three
++ * timing-switch packets are sent; a failure leaves it at 60 Hz and says so. Called before
++ * hakios_backlight_init(), whose DSI, GCC and DISPCC mappings this one leaves in place for it.
++ */
++void
++hakios_panel_init(void)
++{
++	static const uint8_t to_90[3][3] = {
++		{ 0xF0, 0x5A, 0x5A },           /* page unlock */
++		{ 0x60, 0x10, 0x00 },           /* timing@1: 90 Hz (sent as the two bytes 60 10) */
++		{ 0xF0, 0xA5, 0xA5 },           /* page lock */
++	};
++	const struct hakios_board *board = hakios_board();
++	uint32_t want;
++
++	bl_choose();
++	if (!PE_parse_boot_argn("panel_hz", &want, sizeof(want))) {
++		want = board != NULL ? board->backlight.panel_hz : 0;
++	}
++	if (want == 0 || want == 60) {
++		return;                         /* the firmware's 60 Hz stands */
++	}
++	if (want != 90) {
++		say("panel: panel_hz=%u: only 60 or 90 is known; the panel stays as it was\n", want);
++		return;
++	}
++	if (profile.dsi == 0 || profile.gcc == 0 || profile.dispcc == 0) {
++		say("panel: the board gives no DSI controller (or its clocks): the panel stays at 60 Hz\n");
++		return;
++	}
++	if (gcc == 0) {
++		gcc = ml_io_map(profile.gcc, 0x80000);
++	}
++	if (dispcc == 0) {
++		dispcc = ml_io_map(profile.dispcc, 0x4000);
++	}
++	if (dsi == 0) {
++		dsi = ml_io_map(profile.dsi, DSI_SIZE);
++	}
++	if (!dsi_reachable(true) || !dsi_controller_on()) {
++		say("panel: the DSI controller is off or its clock is missing: the panel stays at 60 Hz\n");
++		return;
++	}
++	for (unsigned i = 0; i < 3; i++) {
++		if (!panel_dcs_packet(to_90[i], i == 1 ? 2 : 3)) {
++			say("panel: timing-switch packet %u (of 3) did not go through: the panel stays at %u Hz\n", i + 1, panel_hz);
++			return;
++		}
++	}
++	panel_hz = 90;
++	say("panel: timing switched (F0 5A 5A; 60 10; F0 A5 A5): the panel scans at 90 Hz\n");
++}
++
+ /* ---- the light, followed ------------------------------------------------------------------------- */
+ 
+ /* the light at `level': false when the panel could not be told (then it is to be tried again) */
+diff --git a/drivers/board/board.h b/drivers/board/board.h
+index 274f7e2..e9e5bce 100644
+--- a/drivers/board/board.h
++++ b/drivers/board/board.h
+@@ -131,6 +131,9 @@ struct hakios_board {
+ 		uint32_t dsi;                   /* the DSI controller's registers */
+ 		uint32_t raw_min, raw_max;      /* the panel's numbers for the lowest and highest brightness */
+ 		uint32_t raw_restore;           /* what the panel is left at for the loader */
++		uint32_t panel_hz;              /* the refresh to switch the panel to at start: 0 (as the firmware left it),
++		                                 * 90 (its timing@1 through the DCS timing-switch command); overridden by
++		                                 * boot-arg panel_hz= */
+ 	} backlight;
+ 
+ 	/* the Adreno's blocks (soc: adreno { }); what differs from one phone to the next is gpu { } below */
+diff --git a/drivers/board/drivers.c b/drivers/board/drivers.c
+index 6249479..4d66984 100644
+--- a/drivers/board/drivers.c
++++ b/drivers/board/drivers.c
+@@ -30,6 +30,7 @@ extern void hakios_bt_wcn6750_init(void);
+ extern void hakios_scmi_perf_init(void);
+ extern void hakios_prof_start(void);            /* osfmk/arm64/prof.c */
+ extern void hakios_backlight_init(void);        /* bsd/dev/board/backlight.c */
++extern void hakios_panel_init(void);            /* bsd/dev/board/backlight.c: the panel's own refresh (panel_hz=) */
+ extern void hakios_thermal_init(void);          /* bsd/dev/board/thermal.c */
+ extern void hakios_imu_init(void);              /* bsd/dev/board/imu.c */
+ extern void hakios_rtc_init(void);              /* bsd/dev/board/rtc.c */
+@@ -117,6 +118,8 @@ hakios_drivers_init(void)
+ 		hakios_adreno_init();  /* boot-arg adreno=N: the GPU */
+ 	}
+ 	if (CONFIG_BACKLIGHT) {
++		hakios_panel_init();   /* boot-arg panel_hz=; board.dts backlight { hz = <90> }: the panel's refresh before
++		                        * the display driver starts, which reads it through hakios_panel_hz() */
+ 		hakios_backlight_init();  /* boot-arg backlight=N: the panel's light, hw.backlight.* */
+ 	}
+ 	if (CONFIG_QCOM_THERMAL) {
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 0a76016..644e5af 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -86,7 +86,7 @@ enum {
+ 
+ #define kFBNotifyVSync          5
+ #define kFBNotifyTypes          8
+-#define kFBRefreshHz            60                      /* matches the 60 Hz hardware scanout left by DisplayDxe; overridable via fb_hz */
++#define kFBRefreshHz            60                      /* the firmware's 60 Hz scanout, when neither the panel (panel_hz) nor fb_hz says */
+ 
+ #define FRAME_TIMES             64                      /* milliseconds told apart between two frames */
+ #define FRAME_PAUSE             90                      /* from so many on, nothing was moving: not a slow frame */
+@@ -163,7 +163,7 @@ static TUNABLE(uint32_t, gDiff, "fb_diff", 0);
+  * panel is worked out from the four of the picture around where it falls (bilinear).
+  */
+ static TUNABLE(uint32_t, gFilter, "fb_filter", 1);
+-static TUNABLE(uint32_t, gRefreshHz, "fb_hz", kFBRefreshHz);
++static TUNABLE(uint32_t, gRefreshHz, "fb_hz", 0);        /* 0: the panel's own refresh (hakios_panel_hz) */
+ static TUNABLE(uint32_t, gOnTheBeat, "fb_beat", 0);
+ /*
+  * Boot-arg fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the
+@@ -297,10 +297,18 @@ micros(uint64_t absolute)
+ 	return ns / 1000;
+ }
+ 
++extern "C" uint32_t hakios_panel_hz(void);              /* bsd/dev/board/backlight.c: 60, or 90 after a timing switch */
++
+ static inline uint32_t
+ refreshHz(void)
+ {
+-	return gRefreshHz >= 1 && gRefreshHz <= 240 ? gRefreshHz : kFBRefreshHz;
++	uint32_t hz;
++
++	if (gRefreshHz >= 1 && gRefreshHz <= 240) {
++		return gRefreshHz;              /* fb_hz=N: told by hand */
++	}
++	hz = hakios_panel_hz();             /* the panel's own: 90 if its timing was switched (panel_hz), else 60 */
++	return hz >= 1 && hz <= 240 ? hz : kFBRefreshHz;
+ }
+ static inline uint32_t
+ recStep(void)
+@@ -729,9 +737,10 @@ setNumber(OSDictionary * dict, const char * key, uint64_t value)
+ 
+ /*
+  * The modes of the display, the way CoreAnimation reads them (the properties TimingElements
+- * and ColorElements; without a mode it draws nothing). One timing, the panel's size at
+- * 60 Hz (boot-arg fb_hz=N: at N), with one colour mode, 8-bit RGB. The identifiers are what "the current mode"
+- * (block 0x40) answers with.
++ * and ColorElements; without a mode it draws nothing). One timing, the panel's size at its own
++ * refresh (hakios_panel_hz: 90 after panel_hz switches it, else the firmware's 60), with one
++ * colour mode, 8-bit RGB. boot-arg fb_hz=N tells Darwin another rate than the panel's.
++ * The identifiers are what "the current mode" (block 0x40) answers with.
+  */
+ #define kFBTimingID     1
+ #define kFBColorID      1
+diff --git a/tools/boards.py b/tools/boards.py
+index fb9eae0..894aa26 100644
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -133,7 +133,7 @@ BOARD_SCHEMA = {
+     '': {'name': (str, True), 'description': (str, True), 'soc': (str, True), 'features': ([str], True)},
+     'backlight': {'type': (('dcs', 'soft', 'none'), True), 'panel_mode': (('command', 'video'), False),
+                   'min': (int, False), 'max': (int, False), 'restore': (int, False), 'bytes': (int, False),
+-                  'byte_order': (('msb-first', 'lsb-first'), False)},
++                  'byte_order': (('msb-first', 'lsb-first'), False), 'hz': (int, False)},
+     'thermal': {'floor_mhz': ([int], False)},
+     'torch': {'flash': (int, True), 'alarm': (int, True)},
+     'haptic': {'sda': (int, True), 'scl': (int, True), 'reset': (int, True), 'interrupt': (int, True),
+@@ -690,6 +690,8 @@ def load(problems=None):
+                 problems.add(f'{rel} [backlight]', 'two bytes need "byte_order"')
+             if 'max' in light and light.get('bytes') in (1, 2) and light['max'] >= 1 << (8 * light['bytes']):
+                 problems.add(f'{rel} [backlight]', f'max does not fit in {light["bytes"]} byte(s)')
++            if 'hz' in light and light['hz'] not in (60, 90):
++                problems.add(f'{rel} [backlight]', "hz is 60 or 90 (the panel's timing-switch refresh)")
+             soft = '; until they are found, type "soft" works without them (Documentation/porting.md, step 1)'
+             for section in ('clocks', 'display'):
+                 if section not in soc:
+@@ -1020,6 +1022,7 @@ def table_text(socs, boards):
+                 f'\t\t\t.type = {kind}, .video_mode = {int(light["panel_mode"] == "video")}, .bytes = {light["bytes"]},',
+                 f'\t\t\t.lsb_first = {int(light.get("byte_order") == "lsb-first")}, .dsi = {soc["display"]["dsi0"]:#010x},',
+                 f'\t\t\t.raw_min = {light["min"]}, .raw_max = {light["max"]}, .raw_restore = {light.get("restore", 0)},',
++                f'\t\t\t.panel_hz = {light.get("hz", 0)},',
+                 '\t\t},',
+             ]
+         else:
+@@ -1581,7 +1584,7 @@ def new_board(name, soc_name, dts=None, panel=None, description=None, moved=Fals
+     if light.get('panel'):
+         out.comment(f'The panel: {light["panel"]}' + (f' ("{light["panel_name"]}")' if light.get('panel_name') else ''))
+     out.node('backlight')
+-    for key in ('type', 'panel_mode', 'min', 'max', 'restore', 'bytes', 'byte_order'):
++    for key in ('type', 'panel_mode', 'min', 'max', 'restore', 'bytes', 'byte_order', 'hz'):
+         if key in light:
+             out.prop(boardfile.property_line(key, light[key]))
+     out.end()
