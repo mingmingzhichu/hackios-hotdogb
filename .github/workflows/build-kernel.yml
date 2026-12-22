@@ -101,6 +101,17 @@ jobs:
           # MI2S port/clock/config branch, board.h bit 25 and boards.py its metadata/docs.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/audio_tfa9874.patch"
 
+      - name: Apply the PM8150L flashlight module
+        run: |
+          # hotdogb's flashlight is the PM8150L's own three-channel flash LED module (SPMI slave 5,
+          # led-controller@d300, subtype 0x04) and that PMIC's temperature alarm, not a PM8350C's four-channel
+          # one: board/torch.c learns the PM8150L layout (status 0x08-0x0a, timer 0x40, target 0x43, resolution
+          # 0x47 two bits per channel with 5 mA torch steps, strobe 0x49, channel enable 0x4c) beside the
+          # PM8350C's, chosen by the subtype it reads; board.h adds feature bit 26, boards.py its metadata and
+          # the host test models the three-channel part; board.dts lists "torch-pm8150l" with
+          # torch { flash = <0x5d3>; alarm = <0x524>; }.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/torch_pm8150l.patch"
+
       - name: Apply the Arcturus Engine constexpr fix
         run: |
           # graphics/arcturus/include/arcturus-engine/a6xx.hpp: fui()'s constexpr body called
