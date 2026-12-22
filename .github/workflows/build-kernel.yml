@@ -317,13 +317,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           printf '#!/bin/sh\nsysctl -n hw.ncpu\n' > "$RUNNER_TEMP/bin/nproc"
           chmod +x "$RUNNER_TEMP/bin/nproc"
-          export PATH="$RUNNER_TEMP/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
+          # brew's bison and flex are keg-only: macOS's own bison is 2.3, older than Mesa's NIR
+          # parser accepts, and there is no flex at all outside the brew keg. llvm-ar/ranlib/strip
+          # are in brew llvm, lld in its keg.
+          export PATH="$RUNNER_TEMP/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          which meson ninja bison flex llvm-ar
+          bison --version | head -1
+          flex --version
           export DARWIN_SDK="$PWD/theos-sdks/iPhoneOS16.5.sdk"
           export LDID="$(command -v ldid)"
           export BUILD=24B119
           export OBJ="$GITHUB_WORKSPACE/inj-obj"
           export HAKIOS_BOARD=hotdogb
-          bash darwin/userland/arcturus.sh
+          if ! bash darwin/userland/arcturus.sh; then
+            echo "::error::arcturus.sh failed; Mesa setup/ninja logs:"
+            M="$GITHUB_WORKSPACE/xnu-12377-hakios-deps/build/mesa"
+            for f in "$M"/meson-setup-arm64e.log "$M"/ninja-arm64e.log; do
+              [ -f "$f" ] && { echo "--- $f"; tail -60 "$f"; }
+            done
+            exit 1
+          fi
           python3 "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/fix-dylibs.py" "$OBJ/ArcturusEngine"
           "$(command -v ldid)" -S "$OBJ/ArcturusEngine"
           file "$OBJ/ArcturusEngine"
