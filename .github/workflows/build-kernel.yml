@@ -101,6 +101,14 @@ jobs:
           # MI2S port/clock/config branch, board.h bit 25 and boards.py its metadata/docs.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/audio_tfa9874.patch"
 
+      - name: Apply the Arcturus Engine constexpr fix
+        run: |
+          # graphics/arcturus/include/arcturus-engine/a6xx.hpp: fui()'s constexpr body called
+          # __builtin_signbit, which clang does not accept in a constant expression (error:
+          # constexpr function never produces a constant expression, -Winvalid-constexpr).
+          # Use clang's constexpr __builtin_bit_cast instead; other compilers keep the old body.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-a6xx-fui.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb

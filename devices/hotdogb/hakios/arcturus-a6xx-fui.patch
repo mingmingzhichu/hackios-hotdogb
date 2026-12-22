@@ -1,0 +1,33 @@
+--- a/graphics/arcturus/include/arcturus-engine/a6xx.hpp
++++ b/graphics/arcturus/include/arcturus-engine/a6xx.hpp
+@@ -3984,11 +3984,18 @@
+ // --- floats in registers -------------------------------------------------------------------------------------------------------
+ 
+ // The bits of a float, as Mesa's fui() (util/u_math.h) gives them to the encoders of the GRAS_CL_VPORT_*, Z_CLAMP,
+-// Z_BOUNDS, POLY_OFFSET and BLEND_*_F32 registers. Written out by hand because C++17 has no constexpr bit_cast: the
+-// exponent is found by halving or doubling (both exact), the mantissa is what is left below the leading one, scaled
+-// by 2^23 (exact: a float has 24 significant bits). A finite value round-trips exactly (tests/a6xx_test.cpp holds it
+-// to memcpy); NaN gives the quiet NaN, an infinity 0x7f800000 with its sign.
++// Z_BOUNDS, POLY_OFFSET and BLEND_*_F32 registers. Clang has __builtin_bit_cast in C++17 and it is constexpr-ready;
++// elsewhere (no C++17 constexpr bit_cast) the exponent is found by halving or doubling (both exact), the mantissa is
++// what is left below the leading one, scaled by 2^23 (exact: a float has 24 significant bits). A finite value
++// round-trips exactly (tests/a6xx_test.cpp holds it to memcpy); NaN gives the quiet NaN, an infinity 0x7f800000
++// with its sign.
+ constexpr uint32_t fui(float f) {
++#ifdef __clang__
++    // __builtin_signbit is not a constant expression in clang, so the hand-written path below cannot be
++    // constexpr there (a6xx.hpp:3991: constexpr function never produces a constant expression). Clang's
++    // builtin bit cast also keeps the signed zero and a NaN's payload.
++    return __builtin_bit_cast(uint32_t, f);
++#else
+     uint32_t sign = __builtin_signbit(f) ? 0x80000000u : 0u;
+     if (f != f) {
+         return 0x7fc00000u;
+@@ -4013,6 +4020,7 @@
+         return sign | uint32_t(a * 8388608.0f);   // a denormal: exponent 0, the value is mantissa * 2^-149 = a * 2^-126
+     }
+     return sign | (uint32_t(e) << 23) | uint32_t((a - 1.0f) * 8388608.0f);
++#endif
+ }
+ 
+ // GRAS_CL_VPORT[0]'s six words for a Metal viewport, as turnip's tu6_emit_viewport computes them (tu_pipeline.cc:
