@@ -109,6 +109,14 @@ jobs:
           # Use clang's constexpr __builtin_bit_cast instead; other compilers keep the old body.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-a6xx-fui.patch"
 
+      - name: Apply the Arcturus macOS architecture fix
+        run: |
+          # darwin/userland/arcturus.sh exported IOS_ARCH=arm64e unconditionally, but macOS's env.sh has no
+          # cctools ld64 and builds its arm64 libraries as arm64 (named arm64e by pac_strip afterwards).
+          # Mesa's cross build then made arm64e archives while the Makefile's Xcode branch linked arm64
+          # objects against them: "ld: symbol(s) not found for architecture arm64". Use arm64 there too.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-macos-arch.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb

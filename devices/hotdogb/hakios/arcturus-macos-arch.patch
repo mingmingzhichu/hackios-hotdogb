@@ -1,0 +1,18 @@
+diff --git a/darwin/userland/arcturus.sh b/darwin/userland/arcturus.sh
+index abaadfc..21d87a6 100755
+--- a/darwin/userland/arcturus.sh
++++ b/darwin/userland/arcturus.sh
+@@ -10,7 +10,12 @@ RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ # shellcheck source=env.sh
+ source "$RN/userland/env.sh"
+ M=$IOS_REPO/graphics/arcturus
+-export IOS_ARCH=arm64e
++# the architecture follows the linker env.sh picked: cctools' ld64 links arm64e, while without it (macOS's
++# Xcode ld64, or no ld64 at all) the objects are arm64 with chained fixups and pac_strip names the result
++# arm64e afterwards. Mesa's cross build and the Makefile's own -arch arm64 must agree, or the link sees
++# arm64e archives for arm64 symbols and stops with "ld: symbol(s) not found for architecture arm64".
++case "${DARWIN_LLD:-0}" in 0) IOS_ARCH=arm64e ;; *) IOS_ARCH=arm64 ;; esac
++export IOS_ARCH
+ mkdir -p "$OBJ"
+ "$M/tools/mk-mesa.sh" > "$OBJ/mk-mesa.log" 2>&1 || { tail -20 "$OBJ/mk-mesa.log" >&2; exit 1; }
+ make -s -C "$M" ios MESA=1 IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" -j"$(nproc)"
