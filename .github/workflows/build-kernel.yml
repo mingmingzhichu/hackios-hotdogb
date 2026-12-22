@@ -93,6 +93,14 @@ jobs:
           # learns the backlight { hz } field and board.h its panel_hz.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/panel90.patch"
 
+      - name: Apply the TFA9874 speaker amplifier and MI2S sound port
+        run: |
+          # hotdogb's two NXP TFA9874 amplifiers on I2C SE4 (gpio51/52, 0x34/0x35) and the quaternary
+          # MI2S path (AFE port 0x1006, IBIT 0x106, SD1) through the audio DSP: speaker.c gains a TFA
+          # backend selected by feature "speaker-tfa9874" (speaker_probe=N, sound=3/4), sound.c the
+          # MI2S port/clock/config branch, board.h bit 25 and boards.py its metadata/docs.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/audio_tfa9874.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb
