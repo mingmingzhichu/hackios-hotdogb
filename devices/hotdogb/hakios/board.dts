@@ -66,10 +66,13 @@
 	// the phone's own signed image adsp.mdt + adsp.b00..b13 (firmware-backup/firmware_mnt), in
 	// the reserved memory pil_adsp_region of the stock DT (memory-region of qcom,lpass@17300000,
 	// qcom,firmware-name = "adsp").
+	// hotdogb's los_sm8150-oem.dtsi widens pil_adsp_mem from the stock 0x1a00000 to 0x1e00000
+	// (+4 MB for audio); the phone's adsp.mdt spans 0x8be00000..0x8dc00000, so the image is
+	// 0x1e00000 bytes and a smaller area makes step 2 refuse it.
 	adsp {
 		firmware = "fw-adsp-hotdogb";
 		memory = <0x8be00000>;
-		memory-size = <0x01a00000>;
+		memory-size = <0x01e00000>;
 	};
 
 	// The vibration motor: an Awinic AW8697 (haptic@5A) on qupv3_se7_i2c (i2c@89c000, GPIO98 data and GPIO99
