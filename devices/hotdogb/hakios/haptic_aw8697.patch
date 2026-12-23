@@ -1,0 +1,647 @@
+diff --git a/Documentation/features.md b/Documentation/features.md
+index 6d007aa..b1bb99a 100644
+--- a/Documentation/features.md
++++ b/Documentation/features.md
+@@ -38,6 +38,7 @@ the two the same. What each key means is in `arch/arm64/boot/dts/_template/soc.d
+ | `touch-synaptics` | `pins { }`; `rpmh { }` | `touch-i2c { }`: `sda`, `scl`, `interrupt`, `reset`, `address`, `contacts`, `coordinates` | `touchscreen=-1 looks; touchscreen=1` |
+ | `speaker-tfa9874` | `pins { }`; `smmu { }`: `audio-stream` | `speaker { }`: `sda`, `scl`, `addresses`, `interrupts`, `sound-pins`, `sound-function` | `speaker_probe=N looks; sound=N with adsp=1` |
+ | `torch-pm8150l` | `spmi { }`: `channels` | `torch { }`: `flash`, `alarm` | `torch=1 looks; torch=3 is the light for Darwin` |
++| `haptic-aw8697` | `pins { }` | `haptic { }`: `sda`, `scl`, `reset`, `interrupt`, `f0-calibration` | `haptic=N` |
+ 
+ The brightness (`backlight { }`), the thermal floors (`thermal { }`), the PMIC's clock (`rtc { }`, which
+ needs `spmi { }` in the SoC file) and the partition that may be written (`storage { }`) are not
+diff --git a/drivers/board/board.h b/drivers/board/board.h
+index 2c671a4..b676e50 100644
+--- a/drivers/board/board.h
++++ b/drivers/board/board.h
+@@ -73,6 +73,8 @@ enum {
+ 	                                         * (board/synaptics.c) */
+ 	HAKIOS_HAS_TORCH_PM8150L   = 1u << 26,  /* the flash LED module of a PM8150L (board/torch.c): three channels,
+ 	                                         * subtype 0x04, wired as torch { } says */
++	HAKIOS_HAS_HAPTIC_AW8697   = 1u << 27,  /* an Awinic AW8697 vibration motor driver (board/haptic.c): the same
++	                                         * haptic { } and haptic=N as the AW86927 */
+ 	HAKIOS_HAS_SPEAKER_TFA9874 = 1u << 25,  /* two NXP TFA9874 amplifiers on I2C, fed by MI2S (board/speaker.c, board/sound.c) */
+ };
+ 
+diff --git a/drivers/board/haptic.c b/drivers/board/haptic.c
+index d1489e3..7f8e428 100644
+--- a/drivers/board/haptic.c
++++ b/drivers/board/haptic.c
+@@ -91,6 +91,8 @@ static uint32_t level;
+ static bool broken, released, leaving;
+ static uint32_t tap_gain;                       /* haptic_tap_gain=: every tap's gain, 0 for gain_for()'s */
+ static unsigned tap_waveform = 1;               /* the waveform a tap plays: 1, or with tap_gain the shortest */
++static bool aw8697;                             /* the board's motor is an Awinic AW8697 (haptic-aw8697): seen at
++                                                 * 0x00 as 0x97, its continuous mode on Android's vendor driver's values */
+ 
+ /* every line to the loader's log as well (and to the console when that may be written) */
+ HAKIOS_DEFINE_SAY(!leaving && ml_get_interrupts_enabled())
+@@ -232,6 +234,51 @@ regs_write(uint8_t reg, const uint8_t *values, unsigned count)
+ #define SYSINT_FAULTS           0xe6            /* boost short circuit and over-voltage, under-voltage, over-current, over-temperature */
+ #define HAPTIC_MAX_MS           1000
+ 
++/* ---- Awinic AW8697 (the same family, an older part: chip id 0x97 at register 0x00) --------------------- */
++
++#define A7_ID                   0x00
++#define A7_CHIPID               0x97
++#define A7_SOFT_RESET           0xaa
++#define A7_SYSINT               0x02
++#define A7_SYSCTRL              0x04
++#define A7_GO                   0x05
++#define A7_DATCTRL              0x2b
++#define A7_PWMDBG               0x2e
++#define A7_BSTDBG1              0x31
++#define A7_BSTDBG2              0x32
++#define A7_BSTDBG3              0x33
++#define A7_BSTCFG               0x34
++#define A7_ANADBG               0x35
++#define A7_GLB_STATE            0x46
++#define A7_BST_AUTO             0x47
++#define A7_CONT_CTRL            0x48
++#define A7_F_PRE_H              0x49
++#define A7_F_PRE_L              0x4a
++#define A7_TD_H                 0x4b
++#define A7_TD_L                 0x4c
++#define A7_TSET                 0x4d
++#define A7_R_SPARE              0x5d
++#define A7_ADCTEST              0x66
++#define A7_ZC_THRSH_H           0x72
++#define A7_ZC_THRSH_L           0x73
++#define A7_BEMF_VTHH_H          0x74
++#define A7_BEMF_VTHH_L          0x75
++#define A7_BEMF_VTHL_H          0x76
++#define A7_BEMF_VTHL_L          0x77
++#define A7_BEMF_NUM             0x78
++#define A7_TIME_NZC             0x7a
++#define A7_DRV_LVL              0x7b
++#define A7_DRV_LVL_OV           0x7c
++
++/* OnePlus hotdog's 170 Hz actuator profile (mainline Linux's Awinic AW8697 driver, tested on the phone, and
++ * Android's vendor driver): 24 kHz waveforms, f0 pre 1700 x 260 -> 0x08d6, drive ceiling 60, overdrive 125. */
++#define A7_F0_REG               (1000000000u / (1700u * 260u))
++#define A7_DRV_LVL_MAX          60
++#define A7_DRV_LVL_OVERDRIVE    125
++#define A7_CONT_TD              0x009a
++#define A7_CONT_ZC_THR          0x0ff1
++#define A7_CONT_BRAKE_COUNT     3
++
+ static void
+ give_up(const char *why)
+ {
+@@ -288,6 +335,9 @@ healthy(const char *when)
+ 		give_up("the flags could not be read");
+ 		return false;
+ 	}
++	if (aw8697) {
++		return true;            /* (AW8697: the flags are read and cleared; their bits are not decoded here) */
++	}
+ 	if (flags & SYSINT_FAULTS) {
+ 		say("haptic: %s: the chip reports 0x%02x:%s%s%s%s%s\n", when, flags, flags & 0x80 ? " BOOST SHORT CIRCUIT" : "",
+ 		    flags & 0x40 ? " BOOST OVER-VOLTAGE" : "", flags & 0x20 ? " UNDER-VOLTAGE" : "", flags & 0x04 ? " OVER-CURRENT" : "",
+@@ -318,6 +368,16 @@ show_registers(void)
+ {
+ 	unsigned differ = 0;
+ 
++	if (aw8697) {
++		uint8_t id = 0, state = 0, flags = 0;
++
++		(void)get(A7_ID, &id);
++		(void)get(A7_GLB_STATE, &state);
++		(void)get(A7_SYSINT, &flags);
++		say("haptic: AW8697: chip id 0x%02x, state 0x%02x, flags 0x%02x\n", id, state, flags);
++		return;
++	}
++
+ 	for (unsigned reg = 0; reg <= 0x7c; reg++) {
+ 		uint8_t value = 0;
+ 
+@@ -341,6 +401,17 @@ chip_answers(void)
+ {
+ 	uint8_t id[2] = { 0, 0 };
+ 
++	if (aw8697) {
++		uint8_t one = 0;
++
++		if (!regs_read(A7_ID, &one, 1)) {
++			say("haptic: nobody answers at %#x on the bus of gpio%u/%u\n", AW_ADDRESS, PIN_SDA, PIN_SCL);
++			return false;
++		}
++		say("haptic: the chip at %#x is 0x%02x%s\n", AW_ADDRESS, one, one == A7_CHIPID ? ", an AW8697" :
++		    ": NOT THE AW8697 EXPECTED");
++		return one == A7_CHIPID;
++	}
+ 	if (!regs_read(AW_CHIPIDH, id, 2)) {
+ 		say("haptic: nobody answers at %#x on the bus of gpio%u/%u\n", AW_ADDRESS, PIN_SDA, PIN_SCL);
+ 		return false;
+@@ -394,9 +465,144 @@ unlock(bool open)
+ 	return true;
+ }
+ 
++/*
++ * The AW8697's writes are acknowledged and not read back: its control bits (GO, the mode fields) clear or
++ * change themselves, as Android's and mainline's regmap writes assume. */
++static bool
++a7_write(uint8_t reg, uint8_t value)
++{
++	if (broken) {
++		return false;
++	}
++	if (!regs_write(reg, &value, 1)) {
++		say("haptic: 0x%02x <- 0x%02x NOT ACKNOWLEDGED\n", reg, value);
++		give_up("a write was not acknowledged");
++		return false;
++	}
++	return true;
++}
++
++static bool
++a7_field(uint8_t reg, uint8_t shift, uint8_t width, uint8_t value)
++{
++	uint8_t old = 0, mask = (uint8_t)(((1u << width) - 1u) << shift);
++
++	if (!get(reg, &old)) {
++		return false;
++	}
++	return a7_write(reg, (uint8_t)((old & ~mask) | ((value << shift) & mask)));
++}
++
++static bool
++a7_wait_standby(unsigned ms)
++{
++	uint64_t until = now_us() + ms * 1000ull;
++
++	for (;;) {
++		uint8_t state = 0xff;
++
++		if (!get(A7_GLB_STATE, &state)) {
++			return false;
++		}
++		if ((state & 0x0f) == 0) {
++			return true;
++		}
++		if (now_us() >= until) {
++			return false;
++		}
++		wait_ms(2);
++	}
++}
++
++static bool
++a7_stop(void)
++{
++	uint8_t go = 0x00;
++
++	if (!regs_write(A7_GO, &go, 1)) {
++		give_up("the stop was not acknowledged");
++		return false;
++	}
++	if (!a7_wait_standby(250)) {
++		say("haptic: the AW8697 did not stop cleanly, forcing standby\n");
++	}
++	return a7_field(A7_SYSCTRL, 0, 1, 1);    /* standby */
++}
++
++static uint8_t
++a7_drive_for_gain(uint8_t gain)
++{
++	unsigned drive = ((unsigned)gain * A7_DRV_LVL_MAX + 127) / 128;
++
++	return (uint8_t)(drive == 0 ? 1 : drive > A7_DRV_LVL_MAX ? A7_DRV_LVL_MAX : drive);
++}
++
++/* Continuous mode at `drive' 1..60: mainline Linux's aw8697_play_continuous() on the 170 Hz profile. */
++static bool
++a7_play(uint8_t drive)
++{
++	uint16_t f0 = (uint16_t)A7_F0_REG;
++	uint8_t sysint = 0, go = 0x01;
++
++	if (!a7_stop()) {
++		return false;
++	}
++	if (!a7_field(A7_SYSCTRL, 2, 2, 2) || !a7_field(A7_SYSCTRL, 0, 2, 0)) {     /* continuous mode, boost and work off */
++		return false;
++	}
++	if (!get(A7_SYSINT, &sysint)) {           /* (reading clears a latched interrupt) */
++		return false;
++	}
++	if (!a7_field(A7_DATCTRL, 6, 2, 3) || !a7_field(A7_DATCTRL, 5, 1, 1)) {     /* 1 kHz FC, LPF on */
++		return false;
++	}
++	if (!a7_write(A7_CONT_CTRL, 0x89) ||                                    /* zero-cross, close playback, auto brake */
++	    !a7_write(A7_F_PRE_H, (uint8_t)(f0 >> 8)) || !a7_write(A7_F_PRE_L, (uint8_t)f0) ||
++	    !a7_write(A7_TD_H, (uint8_t)(A7_CONT_TD >> 8)) || !a7_write(A7_TD_L, (uint8_t)A7_CONT_TD) ||
++	    !a7_write(A7_TSET, 0x12) ||
++	    !a7_write(A7_ZC_THRSH_H, (uint8_t)(A7_CONT_ZC_THR >> 8)) || !a7_write(A7_ZC_THRSH_L, (uint8_t)A7_CONT_ZC_THR) ||
++	    !a7_write(A7_BEMF_VTHH_H, 0x10) || !a7_write(A7_BEMF_VTHH_L, 0x08) ||
++	    !a7_write(A7_BEMF_VTHL_H, 0x03) || !a7_write(A7_BEMF_VTHL_L, 0xf8) ||
++	    !a7_field(A7_BEMF_NUM, 0, 4, A7_CONT_BRAKE_COUNT) || !a7_write(A7_TIME_NZC, 0x23) ||
++	    !a7_write(A7_DRV_LVL, drive) || !a7_write(A7_DRV_LVL_OV, A7_DRV_LVL_OVERDRIVE)) {
++		return false;
++	}
++	if (!regs_write(A7_GO, &go, 1)) {
++		give_up("the start was not acknowledged");
++		return false;
++	}
++	return true;
++}
++
++static bool
++a7_configure(void)
++{
++	say("haptic: the AW8697's configuration is written (OnePlus hotdog's 170 Hz profile)\n");
++	if (!a7_write(A7_ID, A7_SOFT_RESET)) {
++		return false;
++	}
++	wait_ms(3);
++	if (!a7_stop()) {
++		return false;
++	}
++	if (!a7_field(A7_PWMDBG, 5, 2, 2) ||                                    /* 24 kHz */
++	    !a7_write(A7_BSTDBG1, 0x30) || !a7_write(A7_BSTDBG2, 0xeb) || !a7_write(A7_BSTDBG3, 0xd4) ||
++	    !a7_write(A7_TSET, 0x12) || !a7_write(A7_R_SPARE, 0x68) ||
++	    !a7_field(A7_ANADBG, 2, 2, 3) ||                                    /* 4.65 A */
++	    !a7_field(A7_BSTCFG, 0, 3, 5) ||                                    /* 3.5 A peak */
++	    !a7_field(A7_BST_AUTO, 2, 1, 0) ||
++	    !a7_field(A7_ADCTEST, 6, 1, 1)) {
++		return false;
++	}
++	return healthy("after the configuration");
++}
++
+ static bool
+ configure(void)
+ {
++	if (aw8697) {
++		return a7_configure();
++	}
+ 	say("haptic: Android's configuration is written\n");
+ 	for (unsigned i = 0; i < sizeof(android_config) / sizeof(android_config[0]); i++) {
+ 		if (!put(android_config[i][0], android_config[i][1])) {
+@@ -433,7 +639,7 @@ wait_standby_until(uint64_t until)
+ 	for (;;) {
+ 		uint8_t state = 0xff;
+ 
+-		if (!get(AW_GLBRD5, &state)) {
++		if (!get(aw8697 ? A7_GLB_STATE : AW_GLBRD5, &state)) {
+ 			return false;
+ 		}
+ 		states_seen |= 1u << (state & 0x0f);
+@@ -554,6 +760,18 @@ play_effect(unsigned effect)
+ 	uint64_t began = mach_absolute_time(), ended, started;
+ 	bool done;
+ 
++	if (aw8697) {
++		uint8_t drive = A7_DRV_LVL_MAX;
++
++		/* (there are no Android waveforms: continuous mode at the drive ceiling for 100 ms) */
++		say("haptic: AW8697 continuous mode at drive level %u for 100 ms\n", drive);
++		if (!a7_play(drive)) {
++			return false;
++		}
++		wait_ms(100);
++		return a7_stop() && healthy("after playing");
++	}
++
+ 	say("haptic: waveform %u is played once, at Android's gain %#x\n", effect, android_regs[AW_PLAYCFG2]);
+ 	if (!wait_standby(250) || !put(AW_PLAYCFG3, 0x04) || !put(AW_WAVCFG1, (uint8_t)effect) || !put(AW_WAVCFG2, 0x00) ||
+ 	    !put(AW_WAVCFG9, 0x00) || !put(AW_PLAYCFG2, android_regs[AW_PLAYCFG2]) || !healthy("before playing")) {
+@@ -714,6 +932,11 @@ start_waveform(unsigned waveform, bool forever, uint8_t gain)
+ 	uint8_t go = 0x01;
+ 
+ 	staged = false;
++	if (aw8697) {
++		(void)waveform;
++		(void)forever;
++		return a7_play(a7_drive_for_gain(gain));
++	}
+ 	if (!put(AW_PLAYCFG3, 0x04) || !put(AW_WAVCFG1, (uint8_t)waveform) || !put(AW_WAVCFG2, 0x00) ||
+ 	    !put(AW_WAVCFG9, forever ? 0xf0 : 0x00) || !put(AW_PLAYCFG2, gain)) {
+ 		return false;
+@@ -730,6 +953,9 @@ stop_waveform(void)
+ {
+ 	uint8_t stop = 0x02;
+ 
++	if (aw8697) {
++		return a7_stop();
++	}
+ 	if (!regs_write(AW_PLAYCFG4, &stop, 1) || !wait_standby(50)) {
+ 		give_up("it does not stop");
+ 		return false;
+@@ -758,6 +984,10 @@ start_tap(uint8_t gain)
+ {
+ 	uint8_t go = 0x01;
+ 
++	if (aw8697) {
++		staged = false;
++		return a7_play(a7_drive_for_gain(gain));
++	}
+ 	if (!staged) {
+ 		return start_waveform(tap_waveform, false, gain);
+ 	}
+@@ -780,7 +1010,7 @@ chip_state(void)
+ {
+ 	uint8_t state = 0xff;
+ 
+-	return get(AW_GLBRD5, &state) ? state & 0x0f : 0xff;
++	return get(aw8697 ? A7_GLB_STATE : AW_GLBRD5, &state) ? state & 0x0f : 0xff;
+ }
+ 
+ /*
+@@ -883,7 +1113,7 @@ serve(void)
+ 				followed = now;
+ 				heard_peak = 0;
+ 				if (peak != 0 && (gain > playing_gain + 8 || gain + 8 < playing_gain)) {
+-					if (!put(AW_PLAYCFG2, gain)) {
++					if (aw8697 ? !a7_play(a7_drive_for_gain(gain)) : !put(AW_PLAYCFG2, gain)) {
+ 						break;
+ 					}
+ 					playing_gain = gain;
+@@ -919,7 +1149,7 @@ serve(void)
+ 				break;
+ 			}
+ 		}
+-		if (state == IDLE && !staged && !active && !broken) {
++		if (!aw8697 && state == IDLE && !staged && !active && !broken) {
+ 			stage_tap();
+ 		}
+ 		/* a look every 4 ms, or at once when haptic_write() has something to decide */
+@@ -971,7 +1201,9 @@ haptic_thread(__unused void *parameter, __unused wait_result_t result)
+ 	} else {
+ 		show_registers();
+ 		if (level >= 3 && configure()) {
+-			if (!load_waveforms()) {
++			bool loaded = aw8697 || load_waveforms();
++
++			if (!loaded) {
+ 				if (level >= 4 && !broken) {
+ 					say("haptic: Android's waveforms are not in the chip's RAM: nothing is played (not whatever the RAM "
+ 					    "holds after the chip's reset)\n");
+@@ -1001,9 +1233,10 @@ hakios_haptic_init(void)
+ 	if (!PE_parse_boot_argn("haptic", &level, sizeof(level)) || level == 0) {
+ 		return;
+ 	}
+-	if (!hakios_board_has(HAKIOS_HAS_HAPTIC_AW86927)) {
++	aw8697 = hakios_board_has(HAKIOS_HAS_HAPTIC_AW8697);
++	if (!aw8697 && !hakios_board_has(HAKIOS_HAS_HAPTIC_AW86927)) {
+ 		/* every address below is one phone's: not on a board that does not say it is wired the same */
+-		say("haptic: disabled: this board's board.dts lists no \"haptic-aw86927\"\n");
++		say("haptic: disabled: this board's board.dts lists no \"haptic-aw86927\" or \"haptic-aw8697\"\n");
+ 		level = 0;
+ 		return;
+ 	}
+diff --git a/tools/boards.py b/tools/boards.py
+index b090cc4..248b614 100755
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -196,6 +196,7 @@ FEATURE_NEEDS = {'bluetooth-wcn-uart': ('pins', 'clocks', 'rpmh', 'spmi'), 'virt
+                  'touch-synaptics': ('pins', 'rpmh'),
+                  'speaker-aw88261': ('pins', 'clocks', 'rpmh', 'smmu'), 'speaker-tfa9874': ('pins', 'smmu'),
+                  'haptic-aw86927': ('pins',),
++                 'haptic-aw8697': ('pins',),
+                  'imu-lsm6dso': ('pins',), 'imu-bmi160': ('pins',),
+                  'adsp': ('rpmh', 'ipc'), 'wifi-wcn6750': ('rpmh', 'pins', 'spmi', 'ipc', 'smmu'),
+                  'wifi-wcn3990': ('rpmh', 'pins', 'spmi', 'ipc', 'smmu'), 'mic-wcd938x': ('pins', 'lpass'),
+@@ -225,6 +226,7 @@ FEATURE_BOOTARGS = {
+     'speaker-aw88261': 'speaker_probe=N looks; sound=N with adsp=1',
+     'speaker-tfa9874': 'speaker_probe=N looks; sound=N with adsp=1',
+     'haptic-aw86927': 'haptic=N',
++    'haptic-aw8697': 'haptic=N',
+     'imu-lsm6dso': 'sensors=1 looks; sensors=2 follows the orientation',
+     'imu-bmi160': 'sensors=1 looks; sensors=2 follows the orientation',
+     'torch-pm8350c': 'torch=1 looks; torch=3 is the light for Darwin',
+@@ -241,7 +243,7 @@ PART_DRIVERS = ('bluetooth', 'touch', 'speaker', 'haptic', 'imu', 'torch', 'came
+ # ... and of the board's own file
+ FEATURE_NEEDS_OF_BOARD = {'bluetooth-wcn-uart': 'bluetooth', 'gpu-a660': 'gpu', 'adsp': 'adsp', 'buttons-pmic': 'buttons', 'torch-pm8350c': 'torch',
+                           'torch-pm8150l': 'torch',
+-                          'haptic-aw86927': 'haptic', 'speaker-aw88261': 'speaker', 'speaker-tfa9874': 'speaker',
++                          'haptic-aw86927': 'haptic', 'haptic-aw8697': 'haptic', 'speaker-aw88261': 'speaker', 'speaker-tfa9874': 'speaker',
+                           'mic-wcd938x': 'mic', 'touch-goodix': 'touch',
+                           'touch-ft3658u': 'touch', 'touch-ft5x06': 'touch_i2c', 'touch-synaptics': 'touch_i2c', 'camera-sm7325': 'camera', 'imu-lsm6dso': 'imu',
+                           'imu-bmi160': 'imu', 'bluetooth-wcn6750': 'bt_wcn6750', 'wifi-wcn3990': 'wifi'}
+diff --git a/workbench/devices/phone-aw8697/board.dts b/workbench/devices/phone-aw8697/board.dts
+new file mode 100644
+index 0000000..0c41f7c
+--- /dev/null
++++ b/workbench/devices/phone-aw8697/board.dts
+@@ -0,0 +1,88 @@
++/dts-v1/;
++
++// A test phone wired unlike the real ones, on a made-up chip (soc.dtsi beside this file): its keys on the
++// third PMIC of the bus, volume up on its ninth GPIO, behind an arbiter that is elsewhere and that knows
++// this system as its third; its flashlight, vibration motor, speaker amplifiers and touch controller on
++// other pins, buses and serial engines than the first phones'. A value of the first phones that is still
++// written into a driver shows here as a part that never answers, or a write that goes nowhere.
++/ {
++	name = "phone-aw8697";
++	description = "Test phone with an Awinic AW8697 motor";
++	soc = "soc-test";
++
++	features = "cpufreq-epss", "cpufreq-scmi", "ddr-rpmh", "buttons-pmic", "haptic-aw8697", "torch-pm8350c", "speaker-aw88261";
++
++	backlight {
++		type = "soft";
++	};
++
++	thermal {
++		floor-mhz = <1000 1100>;
++	};
++
++	haptic {
++		sda = <110>;
++		scl = <111>;
++		reset = <9>;
++		interrupt = <200>;
++		f0-calibration = <0x1a>;
++	};
++
++	// (a touch controller's wiring unlike either phone's: no driver is listed for it, the drivers' tests read it)
++	touch {
++		serial-engine = <0x00b40000>;
++		clocks = <0x29004 0x29008 0x2939c>;
++		vote-register = <0x61010>;
++		votes = <3 4 1 2 30>;
++		bus-pins = <140 141 142 143>;
++		interrupt = <7>;
++		reset = <201>;
++		io-supply = "ldob5";
++		analog-supply = "ldob9";
++		analog-enable = <77>;
++		vendor-pins = <150 151>;
++		coordinates = <1440 3200>;     // (a larger panel than the first phones' 1080 x 2400)
++	};
++
++	// (a touch controller on I2C wired unlike phone-i2c's: five fingers, at another address, on other pins, its analog
++	// supply behind a pin and nothing asked of RPMh; no driver is listed for it, the driver's test reads it)
++	touch-i2c {
++		sda = <160>;
++		scl = <161>;
++		interrupt = <8>;
++		reset = <202>;
++		address = <0x48>;
++		contacts = <5>;
++		coordinates = <720 1600>;
++		analog-enable = <78>;
++	};
++
++	speaker {
++		sda = <60>;
++		scl = <61>;
++		addresses = <0x36 0x37>;
++		interrupts = <70 71>;
++		sound-pins = <120 121 122 123>;
++		sound-function = <3>;
++		tdm = <2>;                      // the tertiary TDM interface: port 0x9020, group 0x9120, bit clock 0x204
++	};
++
++	// (its PM8350C is the bus's fourth chip, not the third)
++	torch {
++		flash = <0x3ee>;
++		alarm = <0x30a>;
++	};
++
++	buttons {
++		pon = <0x208>;                  // slave 2, registers 0x0800
++		pon-name = "the PMX200's power-on block";
++		volume-up = <0x2c8>;            // slave 2, registers 0xc800: GPIO9 of a pinctrl@c000
++		volume-up-name = "GPIO9 of the PMX200";
++	};
++
++	// (its clock on the same third PMIC, at an older chip's place: registers 0x6000 of slave 2)
++	rtc {
++		peripheral = <0x260>;
++		name = "the PMX200's RTC";
++	};
++};
+diff --git a/workbench/devices/phone-aw8697/soc.dtsi b/workbench/devices/phone-aw8697/soc.dtsi
+new file mode 100644
+index 0000000..71a4be3
+--- /dev/null
++++ b/workbench/devices/phone-aw8697/soc.dtsi
+@@ -0,0 +1,76 @@
++/dts-v1/;
++
++// A chip that is nobody's: the PMIC arbiter and the CPU frequency block at addresses unlike any real
++// SoC's, this system as the arbiter's third (ee = 2), two groups of cores in the OSM's frequency layout.
++// For the tests of what must come from the SoC file and not from the code (workbench/buttons_driver_test.c,
++// cpufreq_driver_test.c, thermal_driver_test.c, mic_driver_test.c).
++/ {
++	name = "soc-test";
++	description = "A made-up chip for the tests";
++
++	// (two groups of cores, and the frequency block where no real chip has it: the OSM's layout of before EPSS, its
++	// groups' blocks not one size apart, as an SM8150's are not)
++	cpufreq {
++		block = "osm";
++		epss = <0x05591000>;
++		epss-domain-size = <0x1400>;
++		domains = <0x05591000 0x05593800>;
++		domain-cores = <6 2>;
++	};
++
++	// (one temperature controller, where no real chip has it)
++	thermal {
++		tsens = <0x0d263000>;
++	};
++
++	// (the CPU performance protocol's channel over SCMI, where no real chip has it)
++	scmi-perf {
++		shmem = <0x80a40000>;
++		mailbox = <0x1c900000>;
++		doorbell = <0x208>;
++	};
++
++	// (the microphones' blocks where no real chip has them; three SoundWire pins, not an SM7325's four, with other
++	// slew fields; the hardware control register at another offset in its page)
++	lpass {
++		tx-macro = <0x04220000>;
++		va-macro = <0x04370000>;
++		tx-swr = <0x04230000>;
++		tx-swr-hctl = <0x042a90b0>;
++		lpi = <0x043c0000>;
++		lpi-slew = <0x0455a000>;
++		swr-tx-pins = <3 4 5>;
++		swr-tx-slew = <8 10 12>;
++	};
++
++	// (RPMh's command database and sequencer elsewhere too, the slot sets further into the sequencer)
++	rpmh {
++		cmd-db = <0x90860000>;
++		cmd-db-size = <0x2000>;
++		rsc = <0x07220000>;
++		tcs-offset = <0x1c00>;
++	};
++
++	// (the SoC's own pins elsewhere as well)
++	pins {
++		tlmm = <0x01100000>;
++	};
++
++	// (what the part drivers ask for besides: the clock controller and the SMMU, elsewhere too)
++	clocks {
++		gcc = <0x02100000>;
++	};
++
++	smmu {
++		apps = <0x16000000>;
++		audio-stream = <0x1801 0x0>;
++	};
++
++	spmi {
++		core = <0x04440000>;
++		cnfg = <0x0440a000>;
++		observer = <0x06600000>;
++		channels = <0x04600000>;
++		ee = <2>;
++	};
++};
+diff --git a/workbench/haptic_driver_test.c b/workbench/haptic_driver_test.c
+index 08a5cc1..5a3d80b 100644
+--- a/workbench/haptic_driver_test.c
++++ b/workbench/haptic_driver_test.c
+@@ -201,6 +201,7 @@ phone(const char *name, uint16_t chip)
+ 	model.cfg[I2C_DEVICE_SDA] = model.cfg[I2C_DEVICE_SCL] = AS_FOUND;
+ 	model.cfg[RESET] = HELD_IN_RESET;
+ 	memset(device.reg, 0, sizeof(device.reg));
++	device.reg[0x00] = chip == 0x97 ? 0x97 : 0;
+ 	device.reg[0x57] = (uint8_t)(chip >> 8);
+ 	device.reg[0x58] = (uint8_t)chip;
+ 	device.written = chip_written;
+@@ -902,6 +903,29 @@ a_fault_after_a_tap(void)
+ 	EVENTUALLY(haptics_gone == 1, 1000, "the service taken away (%u times)", haptics_gone);
+ }
+ 
++/* haptic=3 on an Awinic AW8697 (hotdogb's motor): identified at 0x00, configured in continuous mode */
++static void
++aw8697_configured(void)
++{
++	phone("phone-aw8697", 0x97);
++	boot_args = "haptic=3";
++	hakios_haptic_init();
++	WAIT_FOR(logged("haptic: done"), 10000);
++	CHECK(logged("haptic: the chip at 0x5a is 0x97, an AW8697"), "the chip answers as an AW8697: %s", log_text);
++	CHECK(logged("haptic: AW8697: chip id 0x"), "the register line is said: %s", log_text);
++	CHECK(logged("the AW8697's configuration is written"), "the configuration is said: %s", log_text);
++	CHECK(device.reg[0x2e] == 0x40, "PWMDBG 24 kHz: %#x", device.reg[0x2e]);
++	CHECK(device.reg[0x31] == 0x30 && device.reg[0x32] == 0xeb && device.reg[0x33] == 0xd4, "the boost: %#x %#x %#x",
++	    device.reg[0x31], device.reg[0x32], device.reg[0x33]);
++	CHECK(device.reg[0x4d] == 0x12 && device.reg[0x5d] == 0x68, "TSET/R_SPARE: %#x %#x", device.reg[0x4d], device.reg[0x5d]);
++	CHECK((device.reg[0x35] & 0x0c) == 0x0c, "ANADBG IOC 4.65 A: %#x", device.reg[0x35]);
++	CHECK((device.reg[0x34] & 0x07) == 5, "BSTCFG peak 3.5 A: %#x", device.reg[0x34]);
++	CHECK((device.reg[0x66] & 0x40) == 0x40 && (device.reg[0x47] & 0x04) == 0, "ADCTEST/BST_AUTO: %#x %#x", device.reg[0x66], device.reg[0x47]);
++	CHECK(!logged("no aw8697_haptic.bin"), "no waveform file is asked for: %s", log_text);
++	hakios_haptic_quiesce();
++	CHECK(in_reset(), "back in reset at the run's end");
++}
++
+ /* a board that does not list the part, and a SoC file without the pins */
+ static void
+ not_listed(void)
+@@ -936,6 +960,7 @@ main(int argc, char **argv)
+ 		{ "an_effect_cut_on_a_slow_bus", an_effect_cut_on_a_slow_bus }, { "a_fault_after_a_tap", a_fault_after_a_tap },
+ 		{ "a_tap_at_a_fixed_gain", a_tap_at_a_fixed_gain }, { "a_tap_by_default_unchanged", a_tap_by_default_unchanged },
+ 		{ "a_tap_gain_bounded", a_tap_gain_bounded },
++		{ "aw8697_configured", aw8697_configured },
+ 	};
+ 
+ 	if (argc < 2) {

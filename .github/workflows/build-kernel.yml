@@ -112,6 +112,17 @@ jobs:
           # torch { flash = <0x5d3>; alarm = <0x524>; }.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/torch_pm8150l.patch"
 
+      - name: Apply the AW8697 haptic motor
+        run: |
+          # hotdogb's vibration motor is an Awinic AW8697 at I2C 0x5a (qupv3_se7_i2c, GPIO98/99; reset GPIO116,
+          # interrupt GPIO24), the chip's id 0x97 at register 0x00, not the AW86927 (id 0x9270 at 0x57/0x58)
+          # board/haptic.c was written for: haptic.c gains the AW8697 branch (soft reset, its boost/PWM setup,
+          # continuous mode on OnePlus' 170 Hz profile, drive ceiling 60, overdrive 125, state 0x46, GO 0x05);
+          # board.h adds feature bit 27 (haptic-aw8697), boards.py and features.md its metadata; board.dts
+          # lists "haptic-aw8697" and haptic { sda = <98>; scl = <99>; reset = <116>; interrupt = <24>;
+          # f0_calibration = <0>; }; the host test gains the part and a configure scenario.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/haptic_aw8697.patch"
+
       - name: Apply the Arcturus Engine constexpr fix
         run: |
           # graphics/arcturus/include/arcturus-engine/a6xx.hpp: fui()'s constexpr body called

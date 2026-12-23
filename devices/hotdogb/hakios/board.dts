@@ -10,7 +10,7 @@
 	// Listed: the SoC file already has what each needs (cpufreq { }, rpmh { }, spmi { }, ipc { }, pins { },
 	// smmu { } wifi-stream) and the keys above. They stay off until booted with cpufreq=1 / ddr=1 /
 	// buttons=1 / wifi=1 / touchscreen=1 (Documentation/boot-args.md).
-	features = "cpufreq-epss", "ddr-rpmh", "battery-uefi", "buttons-pmic", "wifi-wcn3990", "touch-synaptics", "gpu-a660", "adsp", "speaker-tfa9874", "torch-pm8150l";
+	features = "cpufreq-epss", "ddr-rpmh", "battery-uefi", "buttons-pmic", "wifi-wcn3990", "touch-synaptics", "gpu-a660", "adsp", "speaker-tfa9874", "torch-pm8150l", "haptic-aw8697";
 
 	// The panel: Samsung sofef03f (1080x2400 AMOLED, DSC, command mode, 60 Hz), whose brightness is a
 	// MIPI DCS 0x51 sent through the SM8150 first DSI controller (dsi@ae94000, the primary display).
@@ -70,6 +70,17 @@
 		firmware = "fw-adsp-hotdogb";
 		memory = <0x8be00000>;
 		memory-size = <0x01a00000>;
+	};
+
+	// The vibration motor: an Awinic AW8697 (haptic@5A) on qupv3_se7_i2c (i2c@89c000, GPIO98 data and GPIO99
+	// clock; reset GPIO116, interrupt GPIO24). f0_calibration is the AW86927 trim; the AW8697 uses the fixed
+	// 170 Hz profile (0 is a placeholder).
+	haptic {
+		sda = <98>;
+		scl = <99>;
+		reset = <116>;
+		interrupt = <24>;
+		f0_calibration = <0>;
 	};
 
 	// The two NXP TFA9874 speaker amplifiers on I2C SE4 (i2c@890000, GPIO51 data and GPIO52 clock; the
