@@ -1,5 +1,5 @@
 diff --git a/drivers/board/adsp.c b/drivers/board/adsp.c
-index 26f43a2..80cd9ed 100644
+index 26f43a2..6511e2b 100644
 --- a/drivers/board/adsp.c
 +++ b/drivers/board/adsp.c
 @@ -452,6 +452,113 @@ static struct block aoss = { "mailbox", 0, 0x400 };              /* where: the S
@@ -181,7 +181,28 @@ index 26f43a2..80cd9ed 100644
  	return smem_partition(SMEM_US, SMEM_ADSP, &size, &size) != 0;
  }
  
-@@ -1091,7 +1229,7 @@ dsp_listen(const struct smp2p *theirs)
+@@ -872,7 +1010,7 @@ image_file(const char *name, uint64_t *size, bool *owned)
+ {
+ 	*owned = false;
+ 	{
+-		const uint8_t *data = hakios_image_file("fw", name, size, NULL);  /* (board/image.c) */
++		const uint8_t *data = hakios_image_file(adsp_firmware, name, size, NULL);  /* (board/image.c): the board's adsp { } firmware */
+ 
+ 		if (data != NULL) {
+ 			return data;
+@@ -887,8 +1025,9 @@ image_file(const char *name, uint64_t *size, bool *owned)
+ 			return data;
+ 		}
+ 	}
+-	printf("adsp: %u: no fw/%s in the small image nor /%s/%s on the root: put the phone's /vendor/firmware_mnt/image/%s into "
+-	    "fw-audio/ and run SYSTEM=1 userland/build.sh (or ADSP=1, for the small image)\n", step, name, adsp_firmware, name, name);
++	printf("adsp: %u: no %s/%s in the small image nor /%s/%s on the root: put the phone's /vendor/firmware_mnt/image/%s into "
++	    "%s/ (the board's adsp { } firmware) and pack the small image with it\n", step, adsp_firmware, name, adsp_firmware,
++	    name, name, adsp_firmware);
+ 	return NULL;
+ }
+ 
+@@ -1091,7 +1230,7 @@ dsp_listen(const struct smp2p *theirs)
  		    step, theirs->flags, smp2p_restart_acked);
  		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
  		hakios_barrier();
@@ -190,7 +211,7 @@ index 26f43a2..80cd9ed 100644
  	}
  }
  
-@@ -1122,14 +1260,14 @@ dsp_ask_to_stop(uint32_t bound_ms)
+@@ -1122,14 +1261,14 @@ dsp_ask_to_stop(uint32_t bound_ms)
  		printf("adsp: %u: the DSP is not asked to stop first: its entry says %#x, not \"up\"\n", step, state);
  		return false;
  	}
@@ -207,7 +228,7 @@ index 26f43a2..80cd9ed 100644
  	asked = now = now_us();
  	while (now - asked < bound_ms * 1000ull) {
  		if (dsp_words(&theirs) && (dsp_state(&theirs) & (DSP_STOP_ACK | DSP_FATAL))) {
-@@ -1144,7 +1282,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
+@@ -1144,7 +1283,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
  	    (now - asked) % 1000, state);
  	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
  	hakios_barrier();
@@ -216,7 +237,7 @@ index 26f43a2..80cd9ed 100644
  	return (state & DSP_STOP_ACK) != 0;
  }
  
-@@ -1169,9 +1307,13 @@ dsp_shutdown(const char *why)
+@@ -1169,9 +1308,13 @@ dsp_shutdown(const char *why)
  		return false;
  	}
  	printf("adsp: %u: THE AUDIO DSP IS SHUT DOWN\n", step);
@@ -233,7 +254,7 @@ index 26f43a2..80cd9ed 100644
  	doorbells();
  	dsp_started = false;
  	mailbox_send("{class: image, res: load_state, name: adsp, val: off}");
-@@ -1414,8 +1556,7 @@ step_our_item(void)
+@@ -1414,8 +1557,7 @@ step_our_item(void)
  	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
  	hakios_barrier();
  	smp2p_agreed = smp2p_restart_acks = smp2p_restart_acked = false;
@@ -243,7 +264,7 @@ index 26f43a2..80cd9ed 100644
  	if (!smem_peek(our_item, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC || smp2p_entry(&ours, OUR_ENTRY_STOP) < 0) {
  		printf("adsp: %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
  		return false;
-@@ -1453,12 +1594,16 @@ step_start(void)
+@@ -1453,12 +1595,16 @@ step_start(void)
  	have = dsp_words(&last);
  	announce("listen for the audio DSP's doorbells, ask RPMh for its rails, tell the always-on processor that its image is "
  	    "loaded, and ask TrustZone to authenticate the image and let the DSP out of reset");
@@ -265,7 +286,7 @@ index 26f43a2..80cd9ed 100644
  	bzero(&doorbell, sizeof(doorbell));
  	lck_mtx_lock(&dsp_lock);
  	if (!rails(384)) {
-@@ -1731,7 +1876,7 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
+@@ -1731,7 +1877,7 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
  	hakios_barrier();
  	smem_poke(glink.descriptor + GLINK_OUR_HEAD, glink_queue_after(head, padded, glink.ours_size));
  	hakios_barrier();
@@ -274,7 +295,7 @@ index 26f43a2..80cd9ed 100644
  	glink.said++;
  	return true;
  }
-@@ -2000,7 +2145,7 @@ glink_pump(void)
+@@ -2000,7 +2146,7 @@ glink_pump(void)
  		}
  		case GLINK_READ_NOTIFY:
  			glink_advance(length);
@@ -283,7 +304,7 @@ index 26f43a2..80cd9ed 100644
  			break;
  		case GLINK_CLOSE:
  			glink_advance(length);
-@@ -3334,6 +3479,7 @@ hakios_adsp_init(void)
+@@ -3334,6 +3480,7 @@ hakios_adsp_init(void)
  	uint32_t on = 0;
  	thread_t thread;
  
@@ -291,7 +312,7 @@ index 26f43a2..80cd9ed 100644
  	PE_parse_boot_argn("adsp_step", &last_step, sizeof(last_step));
  	if (last_step == 0 && (!PE_parse_boot_argn("adsp", &on, sizeof(on)) || on != 1)) {
  		return;
-@@ -3344,7 +3490,7 @@ hakios_adsp_init(void)
+@@ -3344,7 +3491,7 @@ hakios_adsp_init(void)
  		    "an adsp { } section\n");
  		return;
  	}
