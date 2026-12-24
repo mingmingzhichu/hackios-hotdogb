@@ -90,7 +90,7 @@ APRIORI DXE {
   INF MdeModulePkg/Universal/Console/ConSplitterDxe/ConSplitterDxe.inf
 
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
-  INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf  # HakiOS: depex needs two protocols absent from this FV; DisplayDxe.depex set to TRUE
+  # INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf  # its panel init faults in DXE; GOP comes from SimpleFbDxe
 !else
   INF SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 !endif
