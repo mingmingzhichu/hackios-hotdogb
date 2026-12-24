@@ -58,8 +58,7 @@
   INF Binaries/hotdogb/QcomPkg/Drivers/TLMMDxe/TLMMDxe.inf
 
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
-  INF Binaries/hotdogb/QcomPkg/Drivers/OcdtDxe/OppoProject.inf  # project id/cdt: vendor DisplayDxe looks up Get_Oppo_project
-  INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf  # HakiOS: retry with OppoProject present
+  # INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf  # its panel init faults in DXE; GOP comes from SimpleFbDxe
 !else
   INF SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 !endif
