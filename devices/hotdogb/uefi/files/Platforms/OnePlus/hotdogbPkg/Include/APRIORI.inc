@@ -90,7 +90,7 @@ APRIORI DXE {
   INF MdeModulePkg/Universal/Console/ConSplitterDxe/ConSplitterDxe.inf
 
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
-  # INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf  # its panel init faults in DXE; GOP comes from SimpleFbDxe
+  INF Binaries/hotdogb/QcomPkg/Drivers/DisplayDxe/DisplayDxe.inf  # HakiOS: retry vendor panel init with uefiplat.cfg now in the FV
 !else
   INF SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 !endif
