@@ -10,7 +10,7 @@
 	// Listed: the SoC file already has what each needs (cpufreq { }, rpmh { }, spmi { }, ipc { }, pins { },
 	// smmu { } wifi-stream) and the keys above. They stay off until booted with cpufreq=1 / ddr=1 /
 	// buttons=1 / wifi=1 / touchscreen=1 (Documentation/boot-args.md).
-	features = "cpufreq-epss", "ddr-rpmh", "battery-uefi", "buttons-pmic", "wifi-wcn3990", "touch-synaptics", "gpu-a660", "adsp", "speaker-tfa9874", "torch-pm8150l", "haptic-aw8697";
+	features = "cpufreq-epss", "ddr-rpmh", "battery-uefi", "buttons-pmic", "wifi-wcn3990", "touch-synaptics", "gpu-a660", "adsp", "speaker-tfa9874", "torch-pm8150l", "haptic-aw8697", "modem-sm8150";
 
 	// The panel: Samsung sofef03f (1080x2400 AMOLED, DSC, command mode, 60 Hz), whose brightness is a
 	// MIPI DCS 0x51 sent through the SM8150 first DSI controller (dsi@ae94000, the primary display).

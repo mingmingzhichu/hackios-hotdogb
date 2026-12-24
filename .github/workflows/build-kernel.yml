@@ -148,6 +148,15 @@ jobs:
           # LPAC off (the gen4-only SP_CS_CNTL copies are not written), cubic sampler served as linear.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-a640.patch"
 
+      - name: Apply the SM8150 modem and SIM port
+        run: |
+          # board/mpss.c's modem bring-up, GLINK/QRTR link and QMI UIM/NAS probe was written for the
+          # SM7325's memory map and IPCC. On SM8150: the modem is rung through APCS (bit 12 GLINK,
+          # bit 14 SMP2P, bit 0 the always-on mailbox) and rings on GIC SPI 449/451; its shared memory
+          # is 0x86000000, the command DB 0x85f20000, and the modem memory 0x8dc00000..0x97c00000
+          # (160 MB, the OEM pil_modem_mem). The feature "modem-sm8150" selects it (modem=1).
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/modem_sm8150.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb

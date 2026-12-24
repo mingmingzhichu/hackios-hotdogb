@@ -1,0 +1,445 @@
+diff --git a/Documentation/features.md b/Documentation/features.md
+index b1bb99a..6b495a6 100644
+--- a/Documentation/features.md
++++ b/Documentation/features.md
+@@ -30,6 +30,7 @@ the two the same. What each key means is in `arch/arm64/boot/dts/_template/soc.d
+ | `cpufreq-scmi` | `scmi-perf { }` | nothing | `scmi_perf=1` |
+ | `bluetooth-wcn-uart` | `pins { }`; `clocks { }`; `rpmh { }`; `spmi { }`: `channels` | `bluetooth { }`: `serial-engine`, `wrapper`, `clocks`, `clock-source`, `vote-register`, `votes`, `uart-pins`, `uart-function`, `enable-ppid`, `sw-ctrl`, `supplies`, `supply-mv`, `rf-clock` | `bt=-1 looks; bt=1 powers and identifies; bt=2 then hands it to Darwin` |
+ | `modem-sm7325` | nothing | nothing | `modem=1` |
++| `modem-sm8150` | nothing | nothing | `modem=1` |
+ | `imu-lsm6dso` | `pins { }` | `imu { }`: `sda`, `scl`, `interrupt`, `address`, `full-scale`, `mount` | `sensors=1 looks; sensors=2 follows the orientation` |
+ | `imu-bmi160` | `pins { }` | `imu { }`: `sda`, `scl`, `interrupt`, `address`, `full-scale`, `mount` | `sensors=1 looks; sensors=2 follows the orientation` |
+ | `touch-ft5x06` | `pins { }` | `touch-i2c { }`: `sda`, `scl`, `interrupt`, `reset`, `address`, `contacts`, `coordinates` | `touchscreen=-1 looks; touchscreen=1` |
+diff --git a/drivers/board/board.h b/drivers/board/board.h
+index b676e50..2e90165 100644
+--- a/drivers/board/board.h
++++ b/drivers/board/board.h
+@@ -76,6 +76,8 @@ enum {
+ 	HAKIOS_HAS_HAPTIC_AW8697   = 1u << 27,  /* an Awinic AW8697 vibration motor driver (board/haptic.c): the same
+ 	                                         * haptic { } and haptic=N as the AW86927 */
+ 	HAKIOS_HAS_SPEAKER_TFA9874 = 1u << 25,  /* two NXP TFA9874 amplifiers on I2C, fed by MI2S (board/speaker.c, board/sound.c) */
++	HAKIOS_HAS_MODEM_SM8150    = 1u << 28,  /* an SM8150's modem (MPSS), its GLINK/QRTR link and the SIM over QMI
++	                                         * UIM (board/mpss.c): 0x8dc00000 memory, APCS doorbells */
+ };
+ 
+ /* how the panel's light is set (bsd/dev/board/backlight.c) */
+diff --git a/drivers/board/mpss.c b/drivers/board/mpss.c
+index 715cb01..e7bfdb4 100644
+--- a/drivers/board/mpss.c
++++ b/drivers/board/mpss.c
+@@ -661,6 +661,114 @@ static struct block aoss = { "mailbox", 0x0c300000, 0x400 };
+ 
+ static struct block ipcc = { "ipcc", 0x00408000, 0x1000 };
+ 
++/*
++ * SM8150 has no IPCC: its processors are rung through the APCS mailbox instead (mailbox@17c00000,
++ * +0xc: one bit per channel -- 0 the always-on processor, 12 the modem's GLINK, 14 its SMP2P; the
++ * stock tree's qcom,glink/modem mboxes = <&apcs 12>, qcom,smp2p-modem qcom,ipc = <&apcs 0 14>),
++ * and their rings arrive on GIC SPIs of their own (qcom,glink/modem interrupt <GIC_SPI 449>,
++ * qcom,smp2p-modem <GIC_SPI 451>). board/wifi.c and board/adsp.c ring their DSPs the same way.
++ */
++static bool apcs;                       /* set in hakios_mpss_init() from the board's soc ("sm8150") */
++#define APCS_GLINK              12u
++#define APCS_SMP2P              14u
++#define APCS_PHYS               0x17c00000u
++#define DOORBELL_GLINK_SPI      449u
++#define DOORBELL_SMP2P_SPI      451u
++#define DOORBELL_GLINK_INTID    (32 + DOORBELL_GLINK_SPI)
++#define DOORBELL_SMP2P_INTID    (32 + DOORBELL_SMP2P_SPI)
++
++extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
++extern void gic_v3_spi_mask(uint32_t intid);
++extern void gic_v3_spi_detach(uint32_t intid);
++
++static bool doorbell_irq_attached;
++static uint32_t doorbell_irq_glink, doorbell_irq_smp2p;     /* rings taken in interrupt context, not counted yet */
++
++static void
++doorbell_interrupt(__unused void *context, uint32_t intid)
++{
++	if (intid == DOORBELL_GLINK_INTID) {
++		os_atomic_inc(&doorbell_irq_glink, relaxed);
++	} else {
++		os_atomic_inc(&doorbell_irq_smp2p, relaxed);
++	}
++}
++
++static bool
++doorbell_irq_start(void)
++{
++	kern_return_t kr;
++
++	if (doorbell_irq_attached) {
++		return true;
++	}
++	if ((kr = gic_v3_spi_attach(DOORBELL_GLINK_INTID, true, doorbell_interrupt, NULL)) != KERN_SUCCESS) {
++		printf("mpss: the modem's GLINK interrupt (GIC INTID %u, SPI %u) could not be had: %d; the rings are looked at\n",
++		    DOORBELL_GLINK_INTID, DOORBELL_GLINK_SPI, kr);
++		return false;
++	}
++	if ((kr = gic_v3_spi_attach(DOORBELL_SMP2P_INTID, true, doorbell_interrupt, NULL)) != KERN_SUCCESS) {
++		printf("mpss: the modem's SMP2P interrupt (GIC INTID %u, SPI %u) could not be had: %d; the rings are looked at\n",
++		    DOORBELL_SMP2P_INTID, DOORBELL_SMP2P_SPI, kr);
++		gic_v3_spi_mask(DOORBELL_GLINK_INTID);
++		gic_v3_spi_detach(DOORBELL_GLINK_INTID);
++		return false;
++	}
++	doorbell_irq_attached = true;
++	printf("mpss: the modem's incoming doorbells: GIC SPI %u (GLINK) and %u (SMP2P), edge-triggered, taken\n",
++	    DOORBELL_GLINK_SPI, DOORBELL_SMP2P_SPI);
++	return true;
++}
++
++static void
++doorbell_irq_stop(void)
++{
++	if (!doorbell_irq_attached) {
++		return;
++	}
++	doorbell_irq_attached = false;
++	gic_v3_spi_mask(DOORBELL_GLINK_INTID);
++	gic_v3_spi_mask(DOORBELL_SMP2P_INTID);
++	gic_v3_spi_detach(DOORBELL_GLINK_INTID);
++	gic_v3_spi_detach(DOORBELL_SMP2P_INTID);
++	printf("mpss: the modem's two doorbell lines are given back as they were found\n");
++}
++
++static void
++need_ipcc(void)
++{
++	if (!apcs && ipcc.base == 0) {
++		need(&ipcc);
++	}
++}
++
++static void
++apcs_ring(uint32_t bit)
++{
++	static vm_offset_t apcs_base;
++
++	if (apcs_base == 0) {
++		apcs_base = ml_io_map(APCS_PHYS, 0x1000);
++	}
++	if (apcs_base != 0) {
++		settle();
++		wr(apcs_base + 0xc, 1u << bit);
++	}
++}
++
++/* Ring the modem's doorbell: signal is IPCC_GLINK or IPCC_SMP2P. */
++static void
++ring_mpss(uint32_t signal)
++{
++	if (apcs) {
++		apcs_ring(signal == IPCC_SMP2P ? APCS_SMP2P : APCS_GLINK);
++		return;
++	}
++	need_ipcc();
++	settle();
++	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | signal);
++}
++
+ static struct {
+ 	uint32_t glink, smp2p, said;
+ 	uint64_t since;
+@@ -674,6 +782,27 @@ static struct {
+ static void
+ doorbells(void)
+ {
++	if (apcs) {
++		uint32_t glink = os_atomic_xchg(&doorbell_irq_glink, 0, relaxed);
++		uint32_t smp2p = os_atomic_xchg(&doorbell_irq_smp2p, 0, relaxed);
++
++		doorbell.glink += glink;
++		doorbell.smp2p += smp2p;
++		while ((glink || smp2p) && doorbell.said < 24) {
++			uint64_t now = now_us() - doorbell.since;
++			bool is_glink = glink != 0;
++
++			if (is_glink) {
++				glink--;
++			} else {
++				smp2p--;
++			}
++			doorbell.said++;
++			printf("mpss: doorbell: +%llu.%03llu ms: %s ring of the modem (APCS, GIC SPI %u); heard\n", now / 1000,
++			    now % 1000, is_glink ? "GLINK" : "SMP2P", is_glink ? DOORBELL_GLINK_SPI : DOORBELL_SMP2P_SPI);
++		}
++		return;
++	}
+ 	for (unsigned i = 0; i < 8; i++) {
+ 		uint32_t who = rd(ipcc.base + IPCC_RECEIVED);
+ 
+@@ -710,6 +839,10 @@ mailbox_wait(uint32_t offset, uint32_t value, uint32_t ms)
+ static void
+ ring_aop(void)
+ {
++	if (apcs) {
++		apcs_ring(0);           /* channel 0: the always-on processor */
++		return;
++	}
+ 	wr(ipcc.base + IPCC_SEND, IPCC_AOP << 16 | 0);
+ }
+ 
+@@ -720,7 +853,7 @@ mailbox_open(void)
+ 	uint32_t box, size;
+ 
+ 	need(&aoss);
+-	need(&ipcc);
++	need_ipcc();
+ 	if (get(&aoss, "magic", QMP_MAGIC) != QMP_MAGIC_VALUE || get(&aoss, "version", QMP_VERSION) != 1) {
+ 		printf("mpss: %u: not a mailbox this knows\n", step);
+ 		return false;
+@@ -828,7 +961,7 @@ out:
+  * the list of its levels that the boot loader's command database keeps (cmd-db.c), the first
+  * position at or above the level wanted.
+  */
+-#define CMD_DB_PHYS_DEFAULT     0x80860000u   /* dt: reg of /reserved-memory/cmd_db */
++#define CMD_DB_PHYS_DEFAULT     0x80860000u   /* dt: reg of /reserved-memory/cmd_db (SM7325; SM8150: 0x85f20000) */
+ static uint32_t cmd_db_phys = CMD_DB_PHYS_DEFAULT;
+ #define CMD_DB_SIZE             0x20000UL
+ 
+@@ -1081,7 +1214,7 @@ step_survey(void)
+ 	struct smp2p words;
+ 	uint32_t size = 0;
+ 
+-	announce("read our partition with the modem in the shared memory (0x80900000), and its items");
++	announce("read our partition with the modem in the shared memory, and its items");
+ 	show_partition();
+ 	if (dsp_words(&words)) {
+ 		show_words("the DSP's item (435) is there: it has run since the phone was started", &words);
+@@ -1092,8 +1225,13 @@ step_survey(void)
+ 	    smem_item(ITEM_SMP2P_OURS, &size) ? "there" : "not there", smem_item(478, &size) ? "there" : "NOT THERE",
+ 	    smem_item(479, &size) ? "there" : "NOT THERE", smem_item(480, &size) ? "there" : "not there (the DSP makes it)");
+ 	show_crash_reason();
+-	need(&ipcc);
+-	printf("mpss: %u: the doorbells say %#x\n", step, rd(ipcc.base + IPCC_RECEIVED));
++	if (apcs) {
++		printf("mpss: %u: the doorbells: no IPCC on this SoC; the modem rings through APCS (GIC SPI %u, %u)\n", step,
++		    DOORBELL_GLINK_SPI, DOORBELL_SMP2P_SPI);
++	} else {
++		need_ipcc();
++		printf("mpss: %u: the doorbells say %#x\n", step, rd(ipcc.base + IPCC_RECEIVED));
++	}
+ 	return smem_partition(SMEM_US, SMEM_MPSS, &size, &size) != 0;
+ }
+ 
+@@ -1101,7 +1239,8 @@ step_survey(void)
+ 
+ #define MPSS_MEMORY_DEFAULT     0x8b800000u   /* dt: reserved-memory mpss@..., memory-region of qcom,mss */
+ static uint32_t mpss_memory = MPSS_MEMORY_DEFAULT;
+-#define MPSS_MEMORY_SIZE        0x0f600000u
++#define MPSS_MEMORY_SIZE        0x0f600000u   /* SM7325: 246 MB; set from the SoC in hakios_mpss_init() */
++static uint32_t mpss_memory_size = MPSS_MEMORY_SIZE;
+ #define PAS_MPSS_DEFAULT        4               /* dt: qcom,pas-id of qcom,mss */
+ static uint32_t pas_mpss = PAS_MPSS_DEFAULT;
+ 
+@@ -1132,7 +1271,7 @@ root_file(const char *name, uint64_t *size)
+ 	VATTR_INIT(&attributes);
+ 	VATTR_WANTED(&attributes, va_data_size);
+ 	if (vnode_getattr(vnode, &attributes, context) != 0 || attributes.va_data_size == 0 ||
+-	    attributes.va_data_size > MPSS_MEMORY_SIZE) {
++	    attributes.va_data_size > mpss_memory_size) {
+ 		vnode_put(vnode);
+ 		return NULL;
+ 	}
+@@ -1265,7 +1404,7 @@ step_firmware(void)
+ 			continue;
+ 		}
+ 		if (segment.paddr < mpss_memory || segment.file_size > segment.memory_size ||
+-		    (uint64_t)segment.paddr + segment.memory_size > (uint64_t)mpss_memory + MPSS_MEMORY_SIZE) {
++		    (uint64_t)segment.paddr + segment.memory_size > (uint64_t)mpss_memory + mpss_memory_size) {
+ 			printf("mpss: %u: segment %u (%#x, %#x bytes) is not within the DSP's memory\n", step, i, segment.paddr,
+ 			    segment.memory_size);
+ 			goto fail;
+@@ -1304,7 +1443,7 @@ step_firmware(void)
+ 	image.size = ((highest + 0xfff) & ~0xfffu) - mpss_memory;
+ 	printf("mpss: %u: the image is whole (%s): a header of %llu bytes (%u of hashes), %u segments, %llu bytes of files, %#x "
+ 	    "bytes of the DSP's %#x from %#x\n", step, image.header_ours != 0 ? "from /fw on the root" : "from the small image", size, hashes,
+-	    image.segments, files, image.size, MPSS_MEMORY_SIZE, mpss_memory);
++	    image.segments, files, image.size, mpss_memory_size, mpss_memory);
+ 	announce("read the modem's four file systems from the phone's storage into memory of ours (rmtfs below)");
+ 	{
+ 		unsigned loaded = rmtfs_load();
+@@ -1427,8 +1566,7 @@ dsp_listen(const struct smp2p *theirs)
+ 		printf("mpss: %u: the DSP's flags say it has restarted (%#x): answered in our flags (bit 1 = %u), and its SMP2P doorbell\n",
+ 		    step, theirs->flags, smp2p_restart_acked);
+ 		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
+-		settle();
+-		wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_SMP2P);
++		ring_mpss(IPCC_SMP2P);
+ 	}
+ }
+ 
+@@ -1459,14 +1597,13 @@ dsp_ask_to_stop(uint32_t bound_ms)
+ 		printf("mpss: %u: the DSP is not asked to stop first: its entry says %#x, not \"up\"\n", step, state);
+ 		return false;
+ 	}
+-	need(&ipcc);
++	need_ipcc();
+ 	value_at = at + SMP2P_AT_VALUE((uint32_t)entry);
+ 	printf("mpss: %u: about to ask the DSP to stop: bit 0 of our entry \"%s\" at %#x, and its SMP2P doorbell\n", step,
+ 	    OUR_ENTRY_STOP, smem_phys + value_at);
+ 	snprintf(last_write, sizeof(last_write), "step %u asked the modem to stop", step);
+ 	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
+-	settle();
+-	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_SMP2P);
++	ring_mpss(IPCC_SMP2P);
+ 	asked = now = now_us();
+ 	while (now - asked < bound_ms * 1000ull) {
+ 		if (dsp_words(&theirs) && (dsp_state(&theirs) & (DSP_STOP_ACK | DSP_FATAL))) {
+@@ -1480,8 +1617,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
+ 	    "THE MODEM ACKNOWLEDGES THE STOP" : "THE MODEM DOES NOT ACKNOWLEDGE THE STOP", (now - asked) / 1000,
+ 	    (now - asked) % 1000, state);
+ 	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
+-	settle();
+-	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_SMP2P);
++	ring_mpss(IPCC_SMP2P);
+ 	return (state & DSP_STOP_ACK) != 0;
+ }
+ 
+@@ -1513,8 +1649,12 @@ dsp_shutdown(const char *why)
+ 	if (!leaving) {
+ 		rmtfs_share(false);
+ 	}
+-	need(&ipcc);
+-	wr(ipcc.base + IPCC_DISABLE, IPCC_MPSS << 16 | IPCC_SMP2P);
++	if (apcs) {
++		doorbell_irq_stop();
++	} else {
++		need_ipcc();
++		wr(ipcc.base + IPCC_DISABLE, IPCC_MPSS << 16 | IPCC_SMP2P);
++	}
+ 	doorbells();
+ 	dsp_started = false;
+ 	mailbox_send("{class: image, res: load_state, name: modem, val: off}");
+@@ -1569,12 +1709,12 @@ step_header(void)
+ 	printf("mpss: %u: TRUSTZONE ACCEPTS THE MODEM'S SIGNATURE FROM THIS KERNEL\n", step);
+ 
+ 	announce("tell TrustZone where the image will be: the whole of the modem's memory, as Linux does");
+-	result = scm("where the image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, pas_mpss, mpss_memory, MPSS_MEMORY_SIZE, 0, &answer);
++	result = scm("where the image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, pas_mpss, mpss_memory, mpss_memory_size, 0, &answer);
+ 	if (result != 0 || answer != 0) {
+ 		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE PLACE: the call returns %d, its answer is %#llx\n", step, result, answer);
+ 		return false;
+ 	}
+-	printf("mpss: %u: TrustZone takes the place: %#x bytes at %#x (the image takes %#x of them)\n", step, MPSS_MEMORY_SIZE, mpss_memory,
++	printf("mpss: %u: TrustZone takes the place: %#x bytes at %#x (the image takes %#x of them)\n", step, mpss_memory_size, mpss_memory,
+ 	    image.size);
+ 	return true;
+ }
+@@ -1790,7 +1930,7 @@ step_our_item(void)
+ 	 * driver here). Off unless modem_ipa=1 (valid, off) or 3 (on): with the entry the run of 23 October hung.
+ 	 */
+ 	{
+-		uint32_t ipa = 3;                       /* (the modem's IPA driver waits for this entry to exist: see the IPA's handshake) */
++		uint32_t ipa = apcs ? 0 : 3;            /* (the modem's IPA driver waits for this entry to exist: see the IPA's handshake) */
+ 
+ 		PE_parse_boot_argn("modem_ipa", &ipa, sizeof(ipa));
+ 		if (ipa != 0) {
+@@ -1809,8 +1949,7 @@ step_our_item(void)
+ 	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
+ 	settle();
+ 	smp2p_agreed = smp2p_restart_acks = smp2p_restart_acked = false;
+-	need(&ipcc);
+-	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_SMP2P);
++	ring_mpss(IPCC_SMP2P);
+ 	if (!smem_peek(our_item, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC || smp2p_entry(&ours, OUR_ENTRY_STOP) < 0) {
+ 		printf("mpss: %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
+ 		return false;
+@@ -1826,7 +1965,7 @@ step_our_item(void)
+ 	 * (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own).
+ 	 */
+ 	{
+-		uint32_t ipa_item = 497, ipa_size = 0;
++		uint32_t ipa_item = apcs ? 0 : 497, ipa_size = 0;
+ 
+ 		PE_parse_boot_argn("modem_ipa_item", &ipa_item, sizeof(ipa_item));
+ 		if (ipa_item != 0) {
+@@ -2528,16 +2667,21 @@ step_start(void)
+ 	have = dsp_words(&last);
+ 	announce("listen for the modem's doorbells, ask RPMh for its rails, tell the always-on processor that its image is "
+ 	    "loaded, and ask TrustZone to authenticate the image and let the DSP out of reset");
+-	need(&ipcc);
+-	for (unsigned i = 0; i < 8 && (rang = rd(ipcc.base + IPCC_RECEIVED)) != IPCC_NOBODY && rang >> 16 == IPCC_MPSS; i++) {
+-		put(&ipcc, "heard", IPCC_CLEAR, rang);
++	if (apcs) {
++		(void)doorbell_irq_start();
++	} else {
++		need_ipcc();
++		for (unsigned i = 0; i < 8 && (rang = rd(ipcc.base + IPCC_RECEIVED)) != IPCC_NOBODY && rang >> 16 == IPCC_MPSS; i++) {
++			put(&ipcc, "heard", IPCC_CLEAR, rang);
++		}
++		put(&ipcc, "listened for", IPCC_ENABLE, IPCC_MPSS << 16 | IPCC_SMP2P);
++		put(&ipcc, "listened for", IPCC_ENABLE, IPCC_MPSS << 16 | IPCC_GLINK);
+ 	}
+-	put(&ipcc, "listened for", IPCC_ENABLE, IPCC_MPSS << 16 | IPCC_SMP2P);
+-	put(&ipcc, "listened for", IPCC_ENABLE, IPCC_MPSS << 16 | IPCC_GLINK);
+ 	bzero(&doorbell, sizeof(doorbell));
+ 	lck_mtx_lock(&dsp_lock);
+ 	{
+-		uint32_t ipa_fw = 1;
++		/* SM8150's IPA firmware is not brought up yet: no IPA image in fw/, no IPA registers mapped */
++		uint32_t ipa_fw = apcs ? 0 : 1;
+ 
+ 		PE_parse_boot_argn("modem_ipa_fw", &ipa_fw, sizeof(ipa_fw));
+ 		ipa_loaded = ipa_fw != 0 && ipa_firmware_load();
+@@ -2840,8 +2984,7 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
+ 	}
+ 	settle();
+ 	smem_poke(glink.descriptor + GLINK_OUR_HEAD, (head + padded) % glink.ours_size);
+-	settle();
+-	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_GLINK);
++	ring_mpss(IPCC_GLINK);
+ 	glink.said++;
+ 	return true;
+ }
+@@ -3155,7 +3298,7 @@ glink_pump(void)
+ 		}
+ 		case GLINK_READ_NOTIFY:
+ 			glink_advance(length);
+-			wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_GLINK);
++			ring_mpss(IPCC_GLINK);
+ 			break;
+ 		case GLINK_CLOSE:
+ 			glink_advance(length);
+@@ -7154,15 +7297,25 @@ hakios_mpss_init(void)
+ {
+ 	uint32_t on = 0;
+ 	thread_t thread;
++	const struct hakios_board *board = hakios_board();
+ 
+ 	PE_parse_boot_argn("modem_step", &last_step, sizeof(last_step));
+ 	if (last_step == 0 && (!PE_parse_boot_argn("modem", &on, sizeof(on)) || on != 1)) {
+ 		return;
+ 	}
+-	if (!hakios_board_has(HAKIOS_HAS_MODEM_SM7325)) {
+-		printf("mpss: modem=1 and modem_step=N are for a phone whose board.dts lists \"modem-sm7325\", and this is not one\n");
++	apcs = board->soc != NULL && strcmp(board->soc, "sm8150") == 0;
++	if (!hakios_board_has(HAKIOS_HAS_MODEM_SM7325) && !hakios_board_has(HAKIOS_HAS_MODEM_SM8150)) {
++		printf("mpss: modem=1 and modem_step=N are for a phone whose board.dts lists \"modem-sm7325\" or \"modem-sm8150\", and this is not one\n");
+ 		return;
+ 	}
++	if (apcs) {
++		/* SM8150: dt reserved-memory memory@86000000 (qcom,smem 2 MB), memory@85f20000 (qcom,cmd-db
++		 * 0x20000) and &pil_modem_mem 0x8dc00000..0x97c00000 (160 MB; the OEM dtsi widens it). */
++		smem_phys = 0x86000000u;
++		cmd_db_phys = 0x85f20000u;
++		mpss_memory = 0x8dc00000u;
++		mpss_memory_size = 0x0a000000u;
++	}
+ 	soc_override();
+ 	if (last_step == 0) {
+ 		/* all of it, on a thread of its own, and left up */
+diff --git a/tools/boards.py b/tools/boards.py
+index 248b614..6df1eb9 100755
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -236,6 +236,7 @@ FEATURE_BOOTARGS = {
+     'wifi-wcn3990': 'wifi=1',
+     'mic-wcd938x': 'mic=N with adsp=1',
+     'modem-sm7325': 'modem=1',
++    'modem-sm8150': 'modem=1',
+     'bluetooth-wcn6750': 'bt=-1 looks; bt=1 identifies the controller; bt=2 is Bluetooth for Darwin',
+ }
+ # features that are a driver of one part as one phone has it wired, by the first word of their names
