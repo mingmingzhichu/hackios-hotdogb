@@ -63,7 +63,7 @@ XNU 12377（xnu-12377.121.6）+ Darwin 27.2（24B119）用户空间，全程在�
     `DXE Heap`（`0xC0000000`+752 MB）与 `RAM Partition` 之间的 `0xEF000000..0xF4000000`（80 MB）是 `XNU Payload` 保留区
     （原 64 MB 装不下 21.5 MB 内核 + 47 MB 固件 ramdisk = 68.4 MB payload；UEFI 侧 `MemoryMapLib.c`/`BootShim/Makefile`/`XnuLoader.h`/`apply.sh`
     与 kernel CI 的 `payload-room.py` 一起改成 80 MB）。
-  - **`hotdogb.dsc`**：`USE_CUSTOM_DISPLAY_DRIVER=1` —— 重新试用 Qcom `DisplayDxe`（之前面板初始化会 fault；现 `uefiplat.cfg` 已进 FV，验证是否仍 fault）；若仍挂则回退 `0` 用 `SimpleFbDxe` 提供 GOP。
+  - **`hotdogb.dsc`**：`USE_CUSTOM_DISPLAY_DRIVER=0` —— 不用 Qcom `DisplayDxe`（面板初始化会 fault），由 `SimpleFbDxe` 提供 GOP。
   - **`PILDxe` / `GpiDxe`**：保持启用（恢复原厂顺序）。它们当初 panic 是因为 FV 里缺 `uefiplat.cfg`（UFS 没配好），
     `gen-raw-inc.py` 把 `RawFiles/uefiplat.cfg` 编进 FV 后 UFS 正常；Aloha 的 hotdogb 在同样的 `uefipil.cfg` 下也开着这两个驱动。
   - **`ConfigurationMapLib.c`**：Aloha 的配置项（含 `SecurityFlag 0xC4` 等）。
