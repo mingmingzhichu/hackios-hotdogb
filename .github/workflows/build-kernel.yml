@@ -139,6 +139,15 @@ jobs:
           # objects against them: "ld: symbol(s) not found for architecture arm64". Use arm64 there too.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-macos-arch.patch"
 
+      - name: Apply the Arcturus A640 chip tables (SM8150)
+        run: |
+          # Arcturus Engine's tables were for the SM7325's Adreno 642L (A635, chip 0x06030500): backboardd
+          # reported "no device: the GPU's chip ID is 0x6040001: the tables of this driver are the Adreno's
+          # of chip ID 0x6030500 (a6xx.hpp), another's would hang it". Retarget to hotdogb's Adreno 640
+          # (0x06040001, a6xx_gen2): chip facts, magic registers, 1 MB GMEM, 64-unit instruction cache,
+          # LPAC off (the gen4-only SP_CS_CNTL copies are not written), cubic sampler served as linear.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-a640.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb
