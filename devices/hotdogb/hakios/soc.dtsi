@@ -16,12 +16,20 @@
 		dispcc = <0x0af00000>;          // clock-controller@af00000 (qcom,sm8150-dispcc)
 		dispcc-mdss-gdscr = <0x3000>;   // the display block's power switch (mdss_core_gdsc): its .gdscr
 		dispcc-mdss-ahb-cbcr = <0x2080>; // disp_cc_mdss_ahb_clk: its .halt_reg
+		dispcc-mdss-pclk0-cbcr = <0x2004>; // disp_cc_mdss_pclk0_clk: only looked at (display_probe=1)
+		dispcc-mdss-mdp-cbcr = <0x200c>; // disp_cc_mdss_mdp_clk: only looked at (display_probe=1)
 	};
 
 	display {
 		dsi0 = <0x0ae94000>;            // the first DSI controller (cell-index 0), reg "dsi_ctrl": the
 		                                // stock DT has panel@0 (samsung,sofef03f) under dsi@ae94000
 		                                // (status okay), while dsi@ae96000 is status disabled
+		intf1 = <0x0ae6b800>;           // qcom,mdss_mdp sde-intf-off[1]: the DSI interface (display_probe=1;
+		                                // needed for "display-scan": reads its frame/line counters)
+		ctl0 = <0x0ae02000>;            // qcom,sde-ctl-off[0]: the control path whose flush flips a frame
+		scanout-pipe = <0x0ae05000>;    // qcom,sde-sspp-off[0] (vig0): the source pipe the firmware scanned out
+		                                // through; display_probe=1 says which one has the framebuffer's address
+		scanout-flush-bit = <0>;        // its bit in CTL_FLUSH
 	};
 
 	// The SoC's own pins, for every driver that touches a TLMM GPIO (the touch screen, Wi-Fi's MPSS bring-up).
