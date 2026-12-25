@@ -157,6 +157,19 @@ jobs:
           # (160 MB, the OEM pil_modem_mem). The feature "modem-sm8150" selects it (modem=1).
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/modem_sm8150.patch"
 
+      - name: Apply the SM8150 display scan / flip diagnostics
+        run: |
+          # display_probe=1 took 2.2 s per register (pause_ms) because the pause was parsed after the probe ran;
+          # zero it inside the probe and read the board's own ctl0 instead of the DPU-7 offset (0xae16000 on
+          # SM8150, whose ctl0 is 0xae02000 from sde-ctl-off[0]). Turn the interface's frame/line counters on
+          # when the firmware left them off (some do; SM8150's intf1 read 0), and print the interface's config
+          # and DSI command-mode trigger registers. hakios_display_scan_start() enables the counters too.
+          #
+          # MiniIOMobileFramebuffer's flip path computed the interface index for CTL_INTF_FLUSH only for DPU 7's
+          # 0x34000+ layout; SM8150's DPU 5 puts intf_1 at 0x6b800, which the old check mapped to 55 (bit 23).
+          # Recognise the DPU 5/6 layout (0x800 apart from 0x6b000) and keep index 1 as the fallback.
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/display_sm8150.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb

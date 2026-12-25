@@ -1,0 +1,112 @@
+diff --git a/drivers/board/adreno.c b/drivers/board/adreno.c
+index 4f7e7d3..2881227 100644
+--- a/drivers/board/adreno.c
++++ b/drivers/board/adreno.c
+@@ -4443,11 +4443,20 @@ display_layout_known(void)
+ static void
+ display_probe(void)
+ {
+-	uint32_t saved_fine = fine, line, frame, shown, counting, frames[2], lines[2], bus;
++	uint32_t saved_fine = fine, saved_pause = pause_ms, line, frame, shown, counting, frames[2], lines[2], bus;
+ 	uint64_t times[2];
+ 
+ 	step = newest_step = 0;
+ 	fine = 1;
++	pause_ms = 0;                   /* (the probe's own reads are paced by nothing: the log would take minutes otherwise) */
++	{
++		const struct hakios_board *b = hakios_board();
++
++		if (b != NULL) {
++			printf("adreno: 0: board display: intf %#x, scanout pipe %#x (flush bit %u), ctl0 %#x, flip region %#x\n", b->display.intf,
++			    b->display.scanout_pipe, b->display.scanout_flush_bit, b->display.ctl0, b->display.flip_region);
++		}
++	}
+ 	disp_intf = (struct block){ "intf1", display->intf_page, 0x1000 };
+ 	announce("the display: has its clock controller its bus clock (gcc 0x127004; GCC answers always)");
+ 	if (get(&gcc, "disp_ahb_cbcr", GCC_DISP_AHB_CBCR) & CBCR_OFF) {
+@@ -4493,6 +4502,8 @@ display_probe(void)
+ 	shown = get(&disp_intf, "display_v_end", INTF_DISPLAY_V_END) - get(&disp_intf, "display_v_start", INTF_DISPLAY_V_START);
+ 	get(&disp_intf, "display_hctl", INTF_DISPLAY_HCTL);
+ 	counting = get(&disp_intf, "frame_line_count_en", INTF_FRAME_LINE_COUNT_EN);
++	get(&disp_intf, "config", 0x004);
++	get(&disp_intf, "dsi_cmd_mode_trigger_en", 0x084);
+ 	frames[0] = get(&disp_intf, "frame_count", INTF_FRAME_COUNT);
+ 	lines[0] = get(&disp_intf, "line_count", INTF_LINE_COUNT);
+ 	/* the two counters together, twice, a second apart by our own clock */
+@@ -4526,6 +4537,17 @@ display_probe(void)
+ 		printf("adreno: 0: THE PANEL IS SENT %llu.%03llu FRAMES A SECOND (%llu lines in that time)\n", rate / 1000, rate % 1000,
+ 		    gone);
+ 	}
++	if ((counting & 3) != 3) {
++		/* (some firmware leaves the interface's frame and line counters off: turn them on to see its readout) */
++		uint32_t after_en, after_f, after_l;
++
++		put(&disp_intf, "frame_line_count_en (the counters turned on)", INTF_FRAME_LINE_COUNT_EN, counting | 3);
++		sleep_ms(300);
++		after_en = rd(disp_intf.base + INTF_FRAME_LINE_COUNT_EN);
++		after_f = rd(disp_intf.base + INTF_FRAME_COUNT);
++		after_l = rd(disp_intf.base + INTF_LINE_COUNT);
++		printf("adreno: 0: frame_line_count_en turned on: %#x; 300 ms later frame %u line %u\n", after_en, after_f, after_l);
++	}
+ 	/* where the scan is, read eight times a millisecond and a bit apart: how fast it goes down the panel */
+ 	for (int i = 0; i < 8; i++) {
+ 		uint64_t nanos;
+@@ -4553,7 +4575,9 @@ display_probe(void)
+ 		static struct block mdp_top = { "mdp_top", 0x0ae01000, 0x1000 };
+ 		static const uint32_t clk_ctrl[4] = { 0x2ac, 0x2ac, 0x2b4, 0x2c4 }, clk_bit[4] = { 0, 8, 8, 8 };
+ 		static const uint32_t clk_status[4] = { 0x2b0, 0x2b0, 0x2b8, 0x2c8 }, status_bit[4] = { 0, 12, 12, 12 };
+-		static struct block ctl0 = { "ctl0", 0x0ae16000, 0x1000 }, lm0 = { "lm0", 0x0ae45000, 0x1000 };
++		struct block lm0 = { "lm0", 0x0ae45000, 0x1000 };
++		const struct hakios_board *b = hakios_board();
++		struct block ctl0 = { "ctl0", b != NULL && b->display.ctl0 != 0 ? b->display.ctl0 : 0x0ae16000u, 0x1000 };
+ 		static const struct { const char *name; uint32_t at; } pipe_regs[] = {
+ 			{ "src_size", 0x00 }, { "src_img_size", 0x04 }, { "src_xy", 0x08 }, { "out_size", 0x0c }, { "out_xy", 0x10 },
+ 			{ "src0_addr", 0x14 }, { "src1_addr", 0x18 }, { "src_ystride0", 0x24 }, { "src_ystride1", 0x28 },
+@@ -4600,6 +4624,7 @@ display_probe(void)
+ 	}
+ out:
+ 	fine = saved_fine;
++	pause_ms = saved_pause;
+ 	newest_step = 0;
+ }
+ 
+@@ -4665,6 +4690,13 @@ hakios_display_scan_start(void)
+ 	disp_intf = (struct block){ "intf1", display->intf_page, 0x1000 };
+ 	need(&disp_intf);
+ 	scan_ready = disp_intf.base != 0;
++	if (scan_ready) {
++		uint32_t counts = rd(disp_intf.base + INTF_FRAME_LINE_COUNT_EN);
++
++		if ((counts & 3) != 3) {
++			wr(disp_intf.base + INTF_FRAME_LINE_COUNT_EN, counts | 3);
++		}
++	}
+ 	scan_video = scan_ready && rd(disp_intf.base + INTF_TIMING_ENGINE_EN) != 0;   /* (its own timing: a video panel) */
+ 	return scan_ready;
+ }
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 644e5af..dc47dac 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -1086,8 +1086,19 @@ IOMobileFramebuffer::flipStart(void)
+ 	fPipePhys = board->display.scanout_pipe;
+ 	fCtlPhys = board->display.ctl0;
+ 	fIntfPhys = board->display.intf;
+-	/* (the interface's number in CTL_INTF_FLUSH: DPU 7's interfaces 0x1000 apart from 0x34000 in the display block) */
+-	fIntfIndex = (board->display.intf & 0xfffff) >= 0x34000 ? ((board->display.intf & 0xfffff) - 0x34000) >> 12 : 1;
++	/* (the interface's number in CTL_INTF_FLUSH, a bit per interface: DPU 7 and later place interfaces 0x1000 apart from
++	 * 0x34000, older DPUs (5 and 6: SM8150 here) 0x800 apart from 0x6b000; other layouts keep the old default 1) */
++	{
++		const uint32_t off = board->display.intf & 0xfffff;
++
++		if (off >= 0x34000 && off < 0x40000) {
++			fIntfIndex = (off - 0x34000) >> 12;
++		} else if (off >= 0x6b000 && off < 0x6d000) {
++			fIntfIndex = (off - 0x6b000) >> 11;
++		} else {
++			fIntfIndex = 1;
++		}
++	}
+ 	if (fPipeRegs == NULL || fCtlRegs == NULL) {
+ 		IOLog("MiniIOMobileFramebuffer: flipping: the pipe's or the control path's registers not mapped: off\n");
+ 		return;
