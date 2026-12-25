@@ -170,6 +170,15 @@ jobs:
           # Recognise the DPU 5/6 layout (0x800 apart from 0x6b000) and keep index 1 as the fallback.
           git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/display_sm8150.patch"
 
+      - name: Apply the SM8150 display trigger (command mode)
+        run: |
+          # The panel is driven in DSI command mode (intf timing_engine_en 0, ctl0.start 0): the display block's
+          # firmware left the control path stopped, so the frames Metal draws into 0x9c000000 are never sent. The
+          # flip's flush now also writes CTL_START (dpu_hw_ctl_trigger_start), the interface's DSI command-mode
+          # trigger word is enabled once, and when no extra frame buffer can be allocated below 4 GB the flip keeps
+          # going with the firmware's buffer alone instead of turning itself off (so every frame is flushed).
+          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/display_trigger.patch"
+
       - name: Install hotdogb device package
         run: |
           mkdir -p hakios/arch/arm64/boot/dts/hotdogb
