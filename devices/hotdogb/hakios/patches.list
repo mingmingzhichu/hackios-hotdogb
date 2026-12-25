@@ -31,3 +31,5 @@ modem_sm8150.patch
 display_sm8150.patch
 # Display: command-mode trigger (CTL_START + DSI trigger) and single-buffer fallback
 display_trigger.patch
+# Display diagnostics: swap geometry / layer alpha via IOLog (seen in the loader log)
+display_diag.patch
