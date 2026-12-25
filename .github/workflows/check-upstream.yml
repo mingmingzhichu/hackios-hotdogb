@@ -1,0 +1,43 @@
+name: check-upstream
+
+# Cheap check (ubuntu-latest, no macOS minutes) that the hotdogb patch stack still applies
+# to the tip of upstream hakios-xnu-kernel's `common` branch. A red run names the patch
+# that needs rebasing; it never blocks the pinned build, which uses devices/hotdogb/UPSTREAM.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 18 * * *' # 02:00 UTC+8, daily
+  push:
+    paths:
+      - "devices/hotdogb/UPSTREAM"
+      - "devices/hotdogb/hakios/**"
+      - "tools/apply-device-patches.sh"
+      - ".github/workflows/check-upstream.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  patches-apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout this repo (device package)
+        uses: actions/checkout@v4
+        with:
+          path: port
+
+      - name: Checkout upstream common (tip)
+        uses: actions/checkout@v4
+        with:
+          repository: oosexgang/hakios-xnu-kernel
+          ref: common
+          path: hakios
+          fetch-depth: 1
+
+      - name: Apply the hotdogb patches to the upstream tip
+        run: |
+          echo "pinned in devices/hotdogb/UPSTREAM: $(tr -d '[:space:]' < port/devices/hotdogb/UPSTREAM)"
+          echo "upstream common tip: $(git -C hakios rev-parse HEAD)"
+          bash port/tools/apply-device-patches.sh "$PWD/hakios" "$PWD/port/devices/hotdogb"

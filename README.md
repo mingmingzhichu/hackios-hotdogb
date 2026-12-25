@@ -32,11 +32,25 @@ XNU 12377（xnu-12377.121.6）+ Darwin 27.2（24B119）用户空间，全程在�
   `tools/pack-bootimg.py` 打包（header v2 / page 4096 / dtb 独立声明）。
   产物 `uefi-hotdogb-{DEBUG,RELEASE}.zip`：`SILICIUM_UEFI.fd`、`BootShim.bin`、`Mu-hotdogb-*.img`、`RAW.inc`、日志。
 - **build-kernel** — `.github/workflows/build-kernel.yml`，macOS-15（Xcode clang + iPhoneOS SDK + cctools ld64）：
-  checkout 上游 `common`，装入 `devices/hotdogb/hakios/{board.dts,soc.dtsi}` 并跑 `banner.py`；
+  checkout **固定基线**（`devices/hotdogb/UPSTREAM` 里记的上游 sha，默认不用浮动的 `common`；手动触发时可用
+  `upstream` 输入覆盖成 `common` 或别的 sha 试新上游）；`tools/apply-device-patches.sh` 按
+  `devices/hotdogb/hakios/patches.list` 的顺序逐个 `git apply` 全部设备补丁（第一个打不上的会直接点名补丁和
+  文件）；装入 `devices/hotdogb/hakios/{board.dts,soc.dtsi}` 并跑 `banner.py`；
   `kernel/assemble.sh` 组出 `$XNU_SRC` 后对 **组装树** 打内核补丁（`arch/arm64/kernel/*` 软链到 `osfmk/arm64/*`），
   对 loader 工作树打 loader 补丁；然后 `kernel/build.sh`、`arch/arm64/boot/build.sh`、`mkpayload.py`，
   再构建注入库（`darwin/userland/inj26.sh` + `fix-dylibs.py`）和小镜像程序（`init/{stage0,init,child}.c` + `lib/libmini`）。
   产物：`hotdogb-kernel`、`hotdogb-loader`、`hotdogb-payload`、`hotdogb-inject-libs`、`hotdogb-smallimage`。
+- **check-upstream** — `.github/workflows/check-upstream.yml`，ubuntu-latest（不花 macOS 分钟），每天一次 + 改动
+  `devices/hotdogb/hakios/**` 时自动跑：把同一套补丁打到上游 `common` 的最新提交上，只验证能不能干净 apply，
+  不编译。红了就是“上游动了、某个补丁要 rebase”，失败的 job 日志里直接写着补丁名和它改哪些文件。
+
+### 追上游的流程
+
+1. 想跟进上游：把 `devices/hotdogb/UPSTREAM` 改成 `common` 的新 sha（或临时用 build-kernel 的 `upstream: common`
+   触发一次，先看 check-upstream 的结果更省事）。
+2. check-upstream 红了 → 日志里 `FAILED [n/14] <patch>` 和文件清单；按名字把对应 `devices/hotdogb/hakios/<patch>`
+   重做一遍（补丁按功能拆分，顺序和说明在 `devices/hotdogb/hakios/patches.list`）。
+3. 补丁都能干净打上后，把 UPSTREAM 更新并提交；`build-kernel` 固定基线构建，不会半路被上游变动打断。
 
 ## 内核与 loader 补丁（`devices/hotdogb/hakios/`）
 

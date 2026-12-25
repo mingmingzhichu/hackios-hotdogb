@@ -1,0 +1,33 @@
+# Ordered list of the hotdogb kernel patches, applied with `git apply` onto a
+# hakios-xnu-kernel checkout. Order matters: later patches assume the earlier
+# ones are in place. Paths are relative to devices/hotdogb/hakios/.
+# Read by tools/apply-device-patches.sh (build-kernel and check-upstream use it).
+
+# WiFi / MPSS (WCN3990) and the ath10k LinuxKPI port (new files copied first)
+wcn3990/wcn3990-wifi.patch
+# Synaptics S3706 RMI4 touch (new file touch/synaptics.c copied first)
+touch/touch-synaptics.patch
+# Adreno 640 GPU bring-up on SM8150: GCC/GPUCC/GMU/SMMU, firmware names, 1 MB GMEM
+gpu_a640.patch
+# Audio DSP on SM8150: APCS doorbells instead of IPCC, GIC SPI 156/158
+adsp_sm8150.patch
+# 90 Hz panel timing switch (Samsung sofef03f_m) and backlight { hz }
+panel90.patch
+# TFA9874 speaker amplifiers + quaternary MI2S sound path (board.h bit 25)
+audio_tfa9874.patch
+# PM8150L three-channel flashlight (board.h bit 26)
+torch_pm8150l.patch
+# Awinic AW8697 haptic motor (board.h bit 27)
+haptic_aw8697.patch
+# Arcturus Engine: constexpr fui() through __builtin_bit_cast (clang)
+arcturus-a6xx-fui.patch
+# Arcturus Engine: build arm64 on macOS (no cctools ld64 there)
+arcturus-macos-arch.patch
+# Arcturus Engine: Adreno 640 chip tables (SM8150, chip 0x06040001)
+arcturus-a640.patch
+# Modem / SIM: SM8150 MPSS bring-up over APCS + QMI UIM/NAS probe
+modem_sm8150.patch
+# Display: display_probe diagnostics, DPU 5/6 interface flush bit, scanout/flip config
+display_sm8150.patch
+# Display: command-mode trigger (CTL_START + DSI trigger) and single-buffer fallback
+display_trigger.patch

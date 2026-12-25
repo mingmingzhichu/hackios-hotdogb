@@ -15,6 +15,10 @@ on:
         description: "Also pack a boot image (needs a UEFI fd from build-uefi artifacts or the repo's firmware dir)"
         type: boolean
         default: false
+      upstream:
+        description: "hakios-xnu-kernel ref to build against (empty: the pinned sha in devices/hotdogb/UPSTREAM)"
+        type: string
+        default: ""
   push:
     paths:
       - "devices/hotdogb/**"
@@ -28,7 +32,6 @@ permissions:
 
 env:
   KERNEL_REPO: oosexgang/hakios-xnu-kernel
-  KERNEL_REF: common
 
 jobs:
   kernel-macos:
@@ -40,144 +43,33 @@ jobs:
         with:
           path: port
 
+      # The build is pinned to devices/hotdogb/UPSTREAM so an upstream push cannot break the
+      # build by surprise; pass `upstream: common` (or a sha) to try a newer upstream.
+      # .github/workflows/check-upstream.yml tests the patch stack against common's tip.
+      - name: Resolve upstream ref
+        id: upstream
+        env:
+          UPSTREAM_INPUT: ${{ inputs.upstream }}
+        run: |
+          ref="$UPSTREAM_INPUT"
+          if [ -z "$ref" ]; then ref=$(tr -d '[:space:]' < port/devices/hotdogb/UPSTREAM); fi
+          [ -n "$ref" ] || { echo "::error::empty upstream ref"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "hakios-xnu-kernel @ $ref"
+
       - name: Checkout hakios-xnu-kernel
         uses: actions/checkout@v4
         with:
           repository: ${{ env.KERNEL_REPO }}
-          ref: ${{ env.KERNEL_REF }}
+          ref: ${{ steps.upstream.outputs.ref }}
           path: hakios
           fetch-depth: 1
 
-      - name: Apply the WCN3990/MPSS Wi-Fi port
-        run: |
-          # New files first (kernel/lx/ath10k-port: the ath10k LinuxKPI port, SAE and the lx layer;
-          # tools/mk-ath10k.py: its build), then the patch to the files the kernel already has
-          # (drivers/board/wifi.c's MPSS/ICNSS steps and ath10k bridge, lx.c's radio-powered and
-          # SM8150 SPI base, Apple80211 WPA3, the board feature wifi-wcn3990, kernel/build.sh).
-          cp -a port/devices/hotdogb/hakios/wcn3990/kernel/lx/ath10k-port hakios/kernel/lx/
-          cp port/devices/hotdogb/hakios/wcn3990/tools/mk-ath10k.py hakios/tools/
-          chmod +x hakios/tools/mk-ath10k.py
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/wcn3990/wcn3990-wifi.patch"
-
-      - name: Apply the Synaptics RMI4 touch driver
-        run: |
-          # The OnePlus 7T's Synaptics S3706 on i2c@c80000 (touch-i2c in board.dts): its own
-          # driver (copied in) and the patches that wire it into board.h/Kconfig/drivers.c,
-          # loader_return's quiesce list, the XNU build file list and tools/boards.py.
-          cp port/devices/hotdogb/hakios/touch/synaptics.c hakios/drivers/board/
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/touch/touch-synaptics.patch"
-
-      - name: Apply the Adreno 640 GPU port
-        run: |
-          # The SM8150/Adreno 640 branches of drivers/board/adreno.c, adapted from the K20 Pro
-          # (raphael) HakiOS port: GCC PLL vote 0x52004, XO/4 at 0x43008, GPUCC/GCC debug mux
-          # numbers, no hub/cb clocks, GMU DTCM 0x40000, fixed cache VMAs + 0x60000000 page,
-          # PDC/RSC host programs, BABEFACE start word, SMMU ACTLR 0x303 and stream 0/1 mask
-          # 0x401, a640/a630 firmware names, 1 MB gmem (UCHE range + GMEM_BASE), 640 core
-          # register values and TSENS0/15 + TSENS1/11 for the temperature line.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/gpu_a640.patch"
-
-      - name: Apply the SM8150 audio DSP (ADSP) port
-        run: |
-          # The SM8150 has no IPCC: the audio DSP is rung through the APCS mailbox and its rings
-          # arrive on GIC SPI 156 (GLINK) and 158 (SMP2P). adsp.c's doorbells ring and hear by APCS
-          # when the board's SoC is sm8150; the rest is adsp.c as it was.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/adsp_sm8150.patch"
-
-      - name: Apply the 90 Hz panel timing switch
-        run: |
-          # Samsung sofef03f_m's timing@1: board.dts backlight { hz = <90> } asks for it. backlight.c sends
-          # the DCS timing-switch packets (F0 5A 5A; 60 10; F0 A5 A5) at start (panel_hz=60 leaves timing@0),
-          # exports hakios_panel_hz() and drivers.c starts it before the backlight; MiniIOMobileFramebuffer's
-          # refreshHz() reports the panel's own rate to Darwin (fb_hz= still overrides it); tools/boards.py
-          # learns the backlight { hz } field and board.h its panel_hz.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/panel90.patch"
-
-      - name: Apply the TFA9874 speaker amplifier and MI2S sound port
-        run: |
-          # hotdogb's two NXP TFA9874 amplifiers on I2C SE4 (gpio51/52, 0x34/0x35) and the quaternary
-          # MI2S path (AFE port 0x1006, IBIT 0x106, SD1) through the audio DSP: speaker.c gains a TFA
-          # backend selected by feature "speaker-tfa9874" (speaker_probe=N, sound=3/4), sound.c the
-          # MI2S port/clock/config branch, board.h bit 25 and boards.py its metadata/docs.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/audio_tfa9874.patch"
-
-      - name: Apply the PM8150L flashlight module
-        run: |
-          # hotdogb's flashlight is the PM8150L's own three-channel flash LED module (SPMI slave 5,
-          # led-controller@d300, subtype 0x04) and that PMIC's temperature alarm, not a PM8350C's four-channel
-          # one: board/torch.c learns the PM8150L layout (status 0x08-0x0a, timer 0x40, target 0x43, resolution
-          # 0x47 two bits per channel with 5 mA torch steps, strobe 0x49, channel enable 0x4c) beside the
-          # PM8350C's, chosen by the subtype it reads; board.h adds feature bit 26, boards.py its metadata and
-          # the host test models the three-channel part; board.dts lists "torch-pm8150l" with
-          # torch { flash = <0x5d3>; alarm = <0x524>; }.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/torch_pm8150l.patch"
-
-      - name: Apply the AW8697 haptic motor
-        run: |
-          # hotdogb's vibration motor is an Awinic AW8697 at I2C 0x5a (qupv3_se7_i2c, GPIO98/99; reset GPIO116,
-          # interrupt GPIO24), the chip's id 0x97 at register 0x00, not the AW86927 (id 0x9270 at 0x57/0x58)
-          # board/haptic.c was written for: haptic.c gains the AW8697 branch (soft reset, its boost/PWM setup,
-          # continuous mode on OnePlus' 170 Hz profile, drive ceiling 60, overdrive 125, state 0x46, GO 0x05);
-          # board.h adds feature bit 27 (haptic-aw8697), boards.py and features.md its metadata; board.dts
-          # lists "haptic-aw8697" and haptic { sda = <98>; scl = <99>; reset = <116>; interrupt = <24>;
-          # f0_calibration = <0>; }; the host test gains the part and a configure scenario.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/haptic_aw8697.patch"
-
-      - name: Apply the Arcturus Engine constexpr fix
-        run: |
-          # graphics/arcturus/include/arcturus-engine/a6xx.hpp: fui()'s constexpr body called
-          # __builtin_signbit, which clang does not accept in a constant expression (error:
-          # constexpr function never produces a constant expression, -Winvalid-constexpr).
-          # Use clang's constexpr __builtin_bit_cast instead; other compilers keep the old body.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-a6xx-fui.patch"
-
-      - name: Apply the Arcturus macOS architecture fix
-        run: |
-          # darwin/userland/arcturus.sh exported IOS_ARCH=arm64e unconditionally, but macOS's env.sh has no
-          # cctools ld64 and builds its arm64 libraries as arm64 (named arm64e by pac_strip afterwards).
-          # Mesa's cross build then made arm64e archives while the Makefile's Xcode branch linked arm64
-          # objects against them: "ld: symbol(s) not found for architecture arm64". Use arm64 there too.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-macos-arch.patch"
-
-      - name: Apply the Arcturus A640 chip tables (SM8150)
-        run: |
-          # Arcturus Engine's tables were for the SM7325's Adreno 642L (A635, chip 0x06030500): backboardd
-          # reported "no device: the GPU's chip ID is 0x6040001: the tables of this driver are the Adreno's
-          # of chip ID 0x6030500 (a6xx.hpp), another's would hang it". Retarget to hotdogb's Adreno 640
-          # (0x06040001, a6xx_gen2): chip facts, magic registers, 1 MB GMEM, 64-unit instruction cache,
-          # LPAC off (the gen4-only SP_CS_CNTL copies are not written), cubic sampler served as linear.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/arcturus-a640.patch"
-
-      - name: Apply the SM8150 modem and SIM port
-        run: |
-          # board/mpss.c's modem bring-up, GLINK/QRTR link and QMI UIM/NAS probe was written for the
-          # SM7325's memory map and IPCC. On SM8150: the modem is rung through APCS (bit 12 GLINK,
-          # bit 14 SMP2P, bit 0 the always-on mailbox) and rings on GIC SPI 449/451; its shared memory
-          # is 0x86000000, the command DB 0x85f20000, and the modem memory 0x8dc00000..0x97c00000
-          # (160 MB, the OEM pil_modem_mem). The feature "modem-sm8150" selects it (modem=1).
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/modem_sm8150.patch"
-
-      - name: Apply the SM8150 display scan / flip diagnostics
-        run: |
-          # display_probe=1 took 2.2 s per register (pause_ms) because the pause was parsed after the probe ran;
-          # zero it inside the probe and read the board's own ctl0 instead of the DPU-7 offset (0xae16000 on
-          # SM8150, whose ctl0 is 0xae02000 from sde-ctl-off[0]). Turn the interface's frame/line counters on
-          # when the firmware left them off (some do; SM8150's intf1 read 0), and print the interface's config
-          # and DSI command-mode trigger registers. hakios_display_scan_start() enables the counters too.
-          #
-          # MiniIOMobileFramebuffer's flip path computed the interface index for CTL_INTF_FLUSH only for DPU 7's
-          # 0x34000+ layout; SM8150's DPU 5 puts intf_1 at 0x6b800, which the old check mapped to 55 (bit 23).
-          # Recognise the DPU 5/6 layout (0x800 apart from 0x6b000) and keep index 1 as the fallback.
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/display_sm8150.patch"
-
-      - name: Apply the SM8150 display trigger (command mode)
-        run: |
-          # The panel is driven in DSI command mode (intf timing_engine_en 0, ctl0.start 0): the display block's
-          # firmware left the control path stopped, so the frames Metal draws into 0x9c000000 are never sent. The
-          # flip's flush now also writes CTL_START (dpu_hw_ctl_trigger_start), the interface's DSI command-mode
-          # trigger word is enabled once, and when no extra frame buffer can be allocated below 4 GB the flip keeps
-          # going with the firmware's buffer alone instead of turning itself off (so every frame is flushed).
-          git -C hakios apply --whitespace=nowarn "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/display_trigger.patch"
+      # The device patches are listed, in order, in devices/hotdogb/hakios/patches.list;
+      # tools/apply-device-patches.sh copies the new files they expect and applies each
+      # patch, stopping at the first one that no longer fits and naming it.
+      - name: Apply the hotdogb device patches
+        run: bash port/tools/apply-device-patches.sh "$PWD/hakios" "$PWD/port/devices/hotdogb"
 
       - name: Install hotdogb device package
         run: |
