@@ -1,0 +1,186 @@
+diff --git a/drivers/board/board.h b/drivers/board/board.h
+index 2e90165..b1e709c 100644
+--- a/drivers/board/board.h
++++ b/drivers/board/board.h
+@@ -124,8 +124,8 @@ struct hakios_board {
+ 		 * is fetched from), the control path whose flush makes a new address take at the next refresh (CTL_FLUSH, the
+ 		 * pipe's bit), and the length of the firmware's reservation the framebuffer begins (board: screen
+ 		 * flip-region): room for frames shown by address. 0: not known, frames are written into the one buffer */
+-		uint32_t scanout_pipe, ctl0;
+-		uint32_t scanout_flush_bit;
++		uint32_t scanout_pipe, scanout_pipe2, ctl0;
++		uint32_t scanout_flush_bit, scanout_flush_bit2;
+ 		uint32_t flip_region;
+ 	} display;
+ 
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 7a19abc..1c4a196 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -284,6 +284,10 @@ extern "C" void loader_screen_shown(uint64_t phys);
+ extern "C" void loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride);
+ extern "C" void hakios_mmio_watch(const char * name, uint32_t phys);
+ extern "C" void hakios_cpufreq_hint(void);   /* board/adreno.c: "THE BUS HUNG" */
++#define CTL_DSC_FLUSH           0x104                   /* (dpu_hw_ctl.c: CTL_DSC_FLUSH, a bit per DSC encoder: DSC_0 bit 0) */
++#define CTL_FLUSH_LM0           (1u << 6)               /* (dpu_hw_ctl.c: mixer_tbl LM_0, LM_1 = bits 6, 7) */
++#define CTL_FLUSH_MASK_CTL      (1u << 17)              /* (the control block's own bit, set with a mixer) */
++#define CTL_FLUSH_DSC           (1u << 22)              /* (DSC_IDX: CTL_DSC_FLUSH's bits) */
+ #define CTL_INTF_FLUSH          0x110
+ #define CTL_FLUSH_INTF          (1u << 31)              /* (dpu_hw_ctl.c: INTF_IDX, with CTL_INTF_FLUSH's bit for the interface) */
+ class IOMobileFramebuffer;
+@@ -594,6 +598,9 @@ public:
+ 	volatile uint32_t * fCtlRegs;
+ 	volatile uint32_t * fIntfRegs;
+ 	uint32_t        fPipePhys, fCtlPhys, fIntfPhys, fIntfIndex;
++	/* a second source pipe for a panel in two halves (each with its mixer and DSC encoder) */
++	volatile uint32_t * fPipe2Regs;
++	uint32_t        fPipe2Phys, fPipe2Off, fFlipBit2;
+ 	IOBufferMemoryDescriptor * fFlipMemory[FLIP_BUFFERS];
+ 	uint32_t        fFlipBit;
+ 	uint32_t        fStatFlips, fStatFlipsOver, fStatUnderruns, fFlipChecks, fStatFlushPending;
+@@ -1115,6 +1122,36 @@ IOMobileFramebuffer::flipStart(void)
+ 			return;
+ 		}
+ 	}
++	fPipe2Regs = NULL;
++	fPipe2Phys = fPipe2Off = fFlipBit2 = 0;
++	{
++		const uint32_t base = (uint32_t) vinfo.v_physaddr;
++
++		if (board->display.scanout_pipe2 != 0 && board->display.scanout_pipe2 != board->display.scanout_pipe) {
++			volatile uint32_t * r = (volatile uint32_t *) mapPhysical(board->display.scanout_pipe2, 0x1000, kIOMapInhibitCache);
++
++			if (r != NULL) {
++				uint32_t fetched2, size2, xy2;
++
++				hakios_mmio_watch("the second scanout pipe's SRC0_ADDR", board->display.scanout_pipe2 + SSPP_SRC0_ADDR);
++				fetched2 = r[SSPP_SRC0_ADDR / 4];
++				size2 = r[SSPP_SRC_SIZE / 4];
++				xy2 = r[SSPP_SRC_XY / 4];
++				hakios_mmio_watch(NULL, 0);
++				if (fetched2 >= base && fetched2 < base + 0x4000000u) {
++					fPipe2Regs = r;
++					fPipe2Phys = board->display.scanout_pipe2;
++					fPipe2Off = fetched2 - base;
++					fFlipBit2 = board->display.scanout_flush_bit2;
++					IOLog("MiniIOMobileFramebuffer: flipping: a second pipe at %#x fetches %#x (offset %#x, size %#x, xy %#x): the frame is flushed through both (bits %u and %u)\n",
++					    fPipe2Phys, fetched2, fPipe2Off, size2, xy2, board->display.scanout_flush_bit, fFlipBit2);
++				} else {
++					IOLog("MiniIOMobileFramebuffer: flipping: the second pipe at %#x fetches %#x (size %#x xy %#x), not the framebuffer at %#x: left alone\n",
++					    board->display.scanout_pipe2, fetched2, size2, xy2, base);
++				}
++			}
++		}
++	}
+ 	fIntfRegs = board->display.intf != 0 ? (volatile uint32_t *) mapPhysical(board->display.intf, 0x1000, kIOMapInhibitCache) : NULL;
+ 	fFlipPhys[0] = vinfo.v_physaddr;
+ 	fFlipVirt[0] = fBase;
+@@ -1362,8 +1399,13 @@ IOMobileFramebuffer::flipSettle(void)
+ 			    "again\n", fFlipChecks, fFrontSurface != NULL ? "the window server's surface" : "a buffer of this driver's");
+ 			pipeUnscaled();
+ 			fPipeRegs[SSPP_SRC0_ADDR / 4] = (uint32_t) fFlipPhys[0];
++			if (fPipe2Regs != NULL) {
++				fPipe2Regs[SSPP_SRC0_ADDR / 4] = (uint32_t) fFlipPhys[0] + fPipe2Off;
++				fCtlRegs[CTL_DSC_FLUSH / 4] = 3u;
++			}
+ 			fCtlRegs[CTL_INTF_FLUSH / 4] = 1u << fIntfIndex;
+-			fCtlRegs[CTL_FLUSH / 4] = (1u << fFlipBit) | CTL_FLUSH_INTF;
++			fCtlRegs[CTL_FLUSH / 4] = (1u << fFlipBit) | CTL_FLUSH_INTF |
++			    (fPipe2Regs != NULL ? ((1u << fFlipBit2) | CTL_FLUSH_LM0 | (CTL_FLUSH_LM0 << 1) | CTL_FLUSH_MASK_CTL | CTL_FLUSH_DSC) : 0);
+ 			fCtlRegs[CTL_START / 4] = 1;
+ 			fBase = fFlipVirt[0];
+ 			fFlipCount = 0;
+@@ -1391,21 +1433,46 @@ IOMobileFramebuffer::flipBack(void)
+ /* the new address into the pipe and its flush: the pipe's bit and the interface's (a video interface takes the flush at
+  * its frame start: dpu_encoder_phys_vid flushes its interface with every frame, CTL_INTF_FLUSH first, then CTL_FLUSH) */
+ static inline void
+-flushAddress(volatile uint32_t * pipe, volatile uint32_t * ctl, uint32_t pipePhys, uint32_t ctlPhys, uint64_t address, uint32_t bit,
+-    uint32_t intf)
++flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint32_t * ctl, uint32_t pipePhys, uint32_t pipe2Phys,
++    uint32_t ctlPhys, uint64_t address, uint64_t address2, uint32_t bit, uint32_t bit2, uint32_t intf, bool pair)
+ {
++	uint32_t flush;
++
+ 	__builtin_arm_dsb(0xf); /* (the frame in memory before the pipe is told to fetch it) */
+ 	hakios_mmio_watch("the scanout pipe's SRC0_ADDR", pipePhys + SSPP_SRC0_ADDR);
+ 	pipe[SSPP_SRC0_ADDR / 4] = (uint32_t) address;
++	if (pair) {
++		hakios_mmio_watch("the second scanout pipe's SRC0_ADDR", pipe2Phys + SSPP_SRC0_ADDR);
++		pipe2[SSPP_SRC0_ADDR / 4] = (uint32_t) address2;
++	}
+ 	hakios_mmio_watch("ctl0 CTL_INTF_FLUSH", ctlPhys + CTL_INTF_FLUSH);
+ 	ctl[CTL_INTF_FLUSH / 4] = 1u << intf;
++	flush = (1u << bit) | CTL_FLUSH_INTF;
++	if (pair) {
++		/* (a 1080-wide DSC panel in two 540-wide halves, each with its own pipe, mixer and DSC encoder (SM8150's DPU 5):
++		 * both pipes fetch the new frame, both mixers and the DSC pair latch it, and the interface takes it -- without
++		 * the second half's flush only half the panel was sent the new frame) */
++		flush |= (1u << bit2) | CTL_FLUSH_LM0 | (CTL_FLUSH_LM0 << 1) | CTL_FLUSH_MASK_CTL | CTL_FLUSH_DSC;
++		hakios_mmio_watch("ctl0 CTL_DSC_FLUSH", ctlPhys + CTL_DSC_FLUSH);
++		ctl[CTL_DSC_FLUSH / 4] = 3u;                   /* (DSC_0 and DSC_1) */
++	}
+ 	hakios_mmio_watch("ctl0 CTL_FLUSH", ctlPhys + CTL_FLUSH);
+-	ctl[CTL_FLUSH / 4] = (1u << bit) | CTL_FLUSH_INTF;
++	ctl[CTL_FLUSH / 4] = flush;
+ 	/* (the control path started, as Linux's dpu_hw_ctl_trigger_start does after every flush: a command-mode panel has
+ 	 * no timing of its own to take the flush at, so the start is what sends the frame to the interface) */
+ 	hakios_mmio_watch("ctl0 CTL_START", ctlPhys + CTL_START);
+ 	ctl[CTL_START / 4] = 1;
+ 	__builtin_arm_dsb(0xf);
++	{
++		static unsigned said;
++
++		if (said < 2) {
++			said++;
++			IOLog("MiniIOMobileFramebuffer: flushing frame %#llx through %s: CTL_FLUSH %#x%s; after start CTL_FLUSH %#x CTL_START %#x\n",
++			    (unsigned long long) address, pair ? "both pipes" : "one pipe", flush,
++			    pair ? " CTL_DSC_FLUSH 0x3" : "", ctl[CTL_FLUSH / 4], ctl[CTL_START / 4]);
++		}
++	}
+ 	hakios_mmio_watch(NULL, 0);
+ }
+ 
+@@ -1414,7 +1481,8 @@ void
+ IOMobileFramebuffer::flipShow(unsigned buffer)
+ {
+ 	pipeUnscaled();
+-	flushAddress(fPipeRegs, fCtlRegs, fPipePhys, fCtlPhys, fFlipPhys[buffer], fFlipBit, fIntfIndex);
++	flushAddress(fPipeRegs, fPipe2Regs, fCtlRegs, fPipePhys, fPipe2Phys, fCtlPhys, fFlipPhys[buffer],
++	    (uint32_t) fFlipPhys[buffer] + fPipe2Off, fFlipBit, fFlipBit2, fIntfIndex, fPipe2Regs != NULL);
+ 	if (!fFlipQuiescing && fFlipLock != NULL) {
+ 		IOLockLock(fFlipLock);
+ 	}
+@@ -1439,7 +1507,8 @@ IOMobileFramebuffer::flipShowSurface(MiniIOSurface * s, uint64_t address)
+ 	}
+ 	OSIncrementAtomic((volatile SInt32 *) &held->shownReading);
+ 	pipeScaled(held);
+-	flushAddress(fPipeRegs, fCtlRegs, fPipePhys, fCtlPhys, address, fFlipBit, fIntfIndex);
++	flushAddress(fPipeRegs, fPipe2Regs, fCtlRegs, fPipePhys, fPipe2Phys, fCtlPhys, address, (uint32_t) address + fPipe2Off,
++	    fFlipBit, fFlipBit2, fIntfIndex, fPipe2Regs != NULL);
+ 	if (!fFlipQuiescing && fFlipLock != NULL) {
+ 		IOLockLock(fFlipLock);
+ 	}
+diff --git a/tools/boards.py b/tools/boards.py
+index 6df1eb9..ba0668e 100755
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -95,7 +95,7 @@ SOC_SCHEMA = {
+                'dispcc_mdss_gdscr': (int, False), 'dispcc_mdss_ahb_cbcr': (int, False),
+                'dispcc_mdss_pclk0_cbcr': (int, False), 'dispcc_mdss_mdp_cbcr': (int, False)},
+     'display': {'dsi0': (int, True), 'intf1': (int, False), 'scanout_pipe': (int, False), 'scanout_flush_bit': (int, False),
+-                'ctl0': (int, False)},
++                'scanout_pipe2': (int, False), 'scanout_flush_bit2': (int, False), 'ctl0': (int, False)},
+     'thermal': {'tsens': ([int], True)},
+     'spmi': {'core': (int, True), 'cnfg': (int, True), 'observer': (int, True), 'channels': (int, False),
+              'ee': (int, False), 'channel_map': (int, False), 'bus': (int, False)},
+@@ -1028,7 +1028,9 @@ def table_text(socs, boards):
+             d = soc['display']
+             flip = board.get('screen', {}).get('flip_region', 0) if 'scanout_pipe' in d and 'ctl0' in d else 0
+             out.append(f'\t\t.display = {{ .intf = {d["intf1"]:#010x}, .scanout_pipe = {d.get("scanout_pipe", 0):#010x}, '
+-                       f'.ctl0 = {d.get("ctl0", 0):#010x}, .scanout_flush_bit = {d.get("scanout_flush_bit", 0)}, .flip_region = {flip:#x} }},')
++                       f'.scanout_pipe2 = {d.get("scanout_pipe2", 0):#010x}, '
++                       f'.ctl0 = {d.get("ctl0", 0):#010x}, .scanout_flush_bit = {d.get("scanout_flush_bit", 0)}, '
++                       f'.scanout_flush_bit2 = {d.get("scanout_flush_bit2", 0)}, .flip_region = {flip:#x} }},')
+         kind = {'dcs': 'HAKIOS_BACKLIGHT_DCS', 'soft': 'HAKIOS_BACKLIGHT_SOFT'}.get(light.get('type'), 'HAKIOS_BACKLIGHT_NONE')
+         if dcs:
+             out += [

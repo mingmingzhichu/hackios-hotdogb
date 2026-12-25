@@ -30,6 +30,9 @@
 		scanout-pipe = <0x0ae05000>;    // qcom,sde-sspp-off[0] (vig0): the source pipe the firmware scanned out
 		                                // through; display_probe=1 says which one has the framebuffer's address
 		scanout-flush-bit = <0>;        // its bit in CTL_FLUSH
+		scanout-pipe2 = <0x0ae07000>;   // qcom,sde-sspp-off[1] (vig1): a 1080-wide DSC panel's second 540-wide half
+		                                // (its own mixer and DSC encoder); the firmware scanned out through both
+		scanout-flush-bit2 = <1>;       // its bit in CTL_FLUSH
 	};
 
 	// The SoC's own pins, for every driver that touches a TLMM GPIO (the touch screen, Wi-Fi's MPSS bring-up).

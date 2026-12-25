@@ -33,3 +33,5 @@ display_sm8150.patch
 display_trigger.patch
 # Display diagnostics: swap geometry / layer alpha via IOLog (seen in the loader log)
 display_diag.patch
+# Display: flush both halves of the DSC panel (second pipe, mixers, DSC pair) per frame
+display_pair.patch
