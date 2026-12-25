@@ -1,33 +1,16 @@
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index dc47dac..ef04fc3 100644
 --- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
 +++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
-@@ -252,6 +252,8 @@
+@@ -252,6 +252,7 @@ static TUNABLE(uint32_t, gFlip, "fb_flip", 1);
  #define FLIP_NONE               (~0u)
  #define SSPP_SRC0_ADDR          0x14
  #define CTL_FLUSH               0x18
 +#define CTL_START               0x1c                   /* (dpu_hw_ctl.c: writing 1 starts the control path: a command-mode frame goes out on it) */
-+#define INTF_DSI_CMD_MODE_TRIGGER_EN 0x084             /* (the interface's word that lets it trigger the DSI controller for a frame) */
  #define INTF_INTR_STATUS        0x1c4                   /* (DPU 7's interface interrupts, dpu_hw_interrupts.c: bit 0 an underrun) */
  /* the pipe's fetch and its scaler (dpu_hw_sspp.c, dpu_hw_util.c: QSEED3, whose layout QSEED3LITE keeps; the device tree's
   * qcom,sde-sspp-qseed-off 0xa00, version 0x3000 as the pipe answers) */
-@@ -1115,6 +1117,17 @@
- 		}
- 	}
- 	fIntfRegs = board->display.intf != 0 ? (volatile uint32_t *) mapPhysical(board->display.intf, 0x1000, kIOMapInhibitCache) : NULL;
-+	if (fIntfRegs != NULL) {
-+		/* (the panel is in command mode (timing_engine_en 0): it sends a frame only when the interface triggers the DSI
-+		 * controller, which this word of the interface enables; the display block's firmware left it 0) */
-+		const uint32_t trig = fIntfRegs[INTF_DSI_CMD_MODE_TRIGGER_EN / 4];
-+
-+		if ((trig & 1u) == 0) {
-+			fIntfRegs[INTF_DSI_CMD_MODE_TRIGGER_EN / 4] = trig | 1u;
-+			IOLog("MiniIOMobileFramebuffer: flipping: the interface's command-mode trigger enabled (%#x -> %#x)\n", trig,
-+			    fIntfRegs[INTF_DSI_CMD_MODE_TRIGGER_EN / 4]);
-+		}
-+	}
- 	fFlipPhys[0] = vinfo.v_physaddr;
- 	fFlipVirt[0] = fBase;
- 	/*
-@@ -1139,13 +1152,10 @@
+@@ -1139,13 +1140,10 @@ IOMobileFramebuffer::flipStart(void)
  		if (fFlipVirt[i] == NULL || fFlipPhys[i] == 0 || fFlipPhys[i] + frame > 0x100000000ULL) {
  			IOLog("MiniIOMobileFramebuffer: flipping: no %zu KB in one piece below 4 GB for buffer %u (%#llx)%s\n", frame >> 10, i,
  			    (unsigned long long) fFlipPhys[i], scanSlots != 0 ? ": the window server's frames shown as they are, and the firmware's "
@@ -42,16 +25,18 @@
  			count = i;
  			break;
  		}
-@@ -1183,7 +1193,7 @@
+@@ -1183,7 +1181,9 @@ IOMobileFramebuffer::flipStart(void)
  	IOLog("MiniIOMobileFramebuffer: flipping: %u frames of %zu KB at %#llx %#llx %#llx, shown through the pipe at %#x (its flush bit "
  	    "%u in the control path at %#x)\n", count, frame >> 10, (unsigned long long) fFlipPhys[0], (unsigned long long) fFlipPhys[1],
  	    (unsigned long long) (count > 2 ? fFlipPhys[2] : 0), board->display.scanout_pipe, fFlipBit, board->display.ctl0);
 -	if (fIntfRegs != NULL) {
-+	if (fIntfRegs != NULL && (fIntfPhys & 0xfffff) >= 0x34000) {   /* (DPU 7's interrupt words; SM8150's DPU 5 has its own) */
++	if (fIntfRegs != NULL && (fIntfPhys & 0xfffff) >= 0x34000 && (fIntfPhys & 0xfffff) < 0x40000) {
++		/* (DPU 7's interface interrupt words 0x1c4/0x1c8 exist there and in no earlier DPU; SM8150's DPU 5 puts its interfaces at
++		 * 0x6b000.., whose low 20 bits must not be taken for DPU 7's 0x34000..0x3ffff window) */
  		IOLog("MiniIOMobileFramebuffer: flipping: the interface's interrupt status %#x before the first flip\n", fIntfRegs[INTF_INTR_STATUS / 4]);
  		fIntfRegs[INTF_INTR_CLEAR / 4] = 1;
  	}
-@@ -1348,10 +1358,13 @@
+@@ -1348,10 +1348,13 @@ IOMobileFramebuffer::flipSettle(void)
  	}
  	/* the interface starved since the last look (its underrun): counted, and in the first frames after the first flips the
  	 * sign that the controller cannot fetch this kernel's memory -- flipping undone */
@@ -60,7 +45,7 @@
 -	hakios_mmio_watch(NULL, 0);
 -	if (fIntfRegs != NULL && (intr & 1) != 0) {
 +	uint32_t intr = 0;
-+	if (fIntfRegs != NULL && (fIntfPhys & 0xfffff) >= 0x34000) {   /* (DPU 7's words; SM8150's DPU 5 does not answer them here) */
++	if (fIntfRegs != NULL && (fIntfPhys & 0xfffff) >= 0x34000 && (fIntfPhys & 0xfffff) < 0x40000) {   /* (DPU 7's interface interrupt words only) */
 +		hakios_mmio_watch("intf INTR_STATUS (flipSettle)", fIntfPhys + INTF_INTR_STATUS);
 +		intr = fIntfRegs[INTF_INTR_STATUS / 4];
 +		hakios_mmio_watch(NULL, 0);
@@ -69,7 +54,7 @@
  		fIntfRegs[INTF_INTR_CLEAR / 4] = 1;
  		fStatUnderruns++;
  		if (fFlipChecks < 30) {
-@@ -1361,6 +1374,7 @@
+@@ -1361,6 +1364,7 @@ IOMobileFramebuffer::flipSettle(void)
  			fPipeRegs[SSPP_SRC0_ADDR / 4] = (uint32_t) fFlipPhys[0];
  			fCtlRegs[CTL_INTF_FLUSH / 4] = 1u << fIntfIndex;
  			fCtlRegs[CTL_FLUSH / 4] = (1u << fFlipBit) | CTL_FLUSH_INTF;
@@ -77,7 +62,7 @@
  			fBase = fFlipVirt[0];
  			fFlipCount = 0;
  			loader_screen_shown(0);
-@@ -1397,6 +1411,10 @@
+@@ -1397,6 +1401,10 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * ctl, uint32_t pipePhy
  	ctl[CTL_INTF_FLUSH / 4] = 1u << intf;
  	hakios_mmio_watch("ctl0 CTL_FLUSH", ctlPhys + CTL_FLUSH);
  	ctl[CTL_FLUSH / 4] = (1u << bit) | CTL_FLUSH_INTF;
