@@ -35,3 +35,5 @@ display_trigger.patch
 display_diag.patch
 # Display: flush both halves of the DSC panel (second pipe, mixers, DSC pair) per frame
 display_pair.patch
+# Display self-test: fb_bars=1 colour bars + 10x20 maps of the framebuffer and layer surfaces in the log
+display_scan.patch
