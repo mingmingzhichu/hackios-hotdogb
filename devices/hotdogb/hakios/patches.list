@@ -37,3 +37,5 @@ display_diag.patch
 display_pair.patch
 # Display self-test: fb_bars=1 colour bars + 10x20 maps of the framebuffer and layer surfaces in the log
 display_scan.patch
+# Display state: dump ctl0/intf1/dsi0 registers at flipStart and 30 ms after the first start; fb_intf_flush/fb_start_twice knobs
+display_regs.patch

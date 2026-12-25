@@ -1,0 +1,94 @@
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 7d10fb5..2e54cf9 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -192,6 +192,9 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
+  * (red, green, blue, white) and flush it -- the display path tested without the profile's drawing code.
+  */
+ static TUNABLE(uint32_t, gBars, "fb_bars", 0);
++/* display_regs experiments: the interface's flush bit mask (0: 1 << interface index), and a second start 20 ms later */
++static TUNABLE(uint32_t, gIntfFlush, "fb_intf_flush", 0);
++static TUNABLE(uint32_t, gStartTwice, "fb_start_twice", 0);
+ /*
+  * Boot-arg fb_small=0: the drawers anywhere, as before. By default, on a phone with slower cores
+  * (three Cortex-A55 beside four A78 on a Snapdragon 780G), the presenter and its helpers are bound to those, one
+@@ -1158,6 +1161,8 @@ IOMobileFramebuffer::flipStart(void)
+ 		}
+ 	}
+ 	fIntfRegs = board->display.intf != 0 ? (volatile uint32_t *) mapPhysical(board->display.intf, 0x1000, kIOMapInhibitCache) : NULL;
++	gRegsIntf = fIntfRegs;
++	displayRegs("as the firmware left it", fCtlRegs);
+ 	fFlipPhys[0] = vinfo.v_physaddr;
+ 	fFlipVirt[0] = fBase;
+ 	/*
+@@ -1435,6 +1440,44 @@ IOMobileFramebuffer::flipBack(void)
+ 	return 0;
+ }
+ 
++/* display_regs: the display controller's state (interface, control path, DSI controller) into the loader's log, before
++ * the first frame and a moment after the first start, to see what the firmware left and what the start changes */
++static volatile uint32_t * gRegsIntf;
++
++static void
++displayRegs(const char * when, volatile uint32_t * ctl)
++{
++	static const uint16_t iro[] = { 0x000, 0x004, 0x008, 0x060, 0x080, 0x084, 0x090, 0x0a8, 0x26c, 0x270, 0x274, 0x278, 0x27c,
++	                                0x280, 0x284, 0x288, 0x28c, 0x290, 0x294, 0x29c, 0x2a0, 0x2a4, 0x2a8, 0x2b0, 0x2b4, 0x2b8 };
++	static const uint16_t cro[] = { 0x000, 0x004, 0x008, 0x010, 0x014, 0x018, 0x01c, 0x030, 0x0e8, 0x0f4, 0x100, 0x104, 0x110 };
++	static volatile uint32_t * dsi;
++	char line[330];
++	size_t n;
++	unsigned i;
++
++	if (ctl != NULL) {
++		n = 0;
++		for (i = 0; i < sizeof(cro) / sizeof(cro[0]) && n + 12 < sizeof(line); i++) {
++			n += (size_t) snprintf(line + n, sizeof(line) - n, " %03x=%x", cro[i], ctl[cro[i] / 4]);
++		}
++		IOLog("MiniIOMobileFramebuffer: regs %s ctl0:%s\n", when, line);
++	}
++	if (gRegsIntf != NULL) {
++		n = 0;
++		for (i = 0; i < sizeof(iro) / sizeof(iro[0]) && n + 12 < sizeof(line); i++) {
++			n += (size_t) snprintf(line + n, sizeof(line) - n, " %03x=%x", iro[i], gRegsIntf[iro[i] / 4]);
++		}
++		IOLog("MiniIOMobileFramebuffer: regs %s intf1:%s\n", when, line);
++	}
++	if (dsi == NULL) {
++		dsi = (volatile uint32_t *) mapPhysical(0x0ae94000, 0x400, kIOMapInhibitCache);   /* (SM8150's dsi0) */
++	}
++	if (dsi != NULL) {
++		IOLog("MiniIOMobileFramebuffer: regs %s dsi0: 004=%x 008=%x 03c=%x 04c=%x 090=%x 110=%x\n", when,
++		    dsi[0x004 / 4], dsi[0x008 / 4], dsi[0x03c / 4], dsi[0x04c / 4], dsi[0x090 / 4], dsi[0x110 / 4]);
++	}
++}
++
+ /* the new address into the pipe and its flush: the pipe's bit and the interface's (a video interface takes the flush at
+  * its frame start: dpu_encoder_phys_vid flushes its interface with every frame, CTL_INTF_FLUSH first, then CTL_FLUSH) */
+ static inline void
+@@ -1451,7 +1494,7 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
+ 		pipe2[SSPP_SRC0_ADDR / 4] = (uint32_t) address2;
+ 	}
+ 	hakios_mmio_watch("ctl0 CTL_INTF_FLUSH", ctlPhys + CTL_INTF_FLUSH);
+-	ctl[CTL_INTF_FLUSH / 4] = 1u << intf;
++	ctl[CTL_INTF_FLUSH / 4] = gIntfFlush != 0 ? gIntfFlush : 1u << intf;
+ 	flush = (1u << bit) | CTL_FLUSH_INTF;
+ 	if (pair) {
+ 		/* (a 1080-wide DSC panel in two 540-wide halves, each with its own pipe, mixer and DSC encoder (SM8150's DPU 5):
+@@ -1477,6 +1520,16 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
+ 			    (unsigned long long) address, pair ? "both pipes" : "one pipe", flush,
+ 			    pair ? " CTL_DSC_FLUSH 0x3" : "", ctl[CTL_FLUSH / 4], ctl[CTL_START / 4]);
+ 		}
++		if (pair && said == 1) {
++			delay_for_interval(30000, NSEC_PER_USEC);
++			displayRegs("30 ms after the first start", ctl);
++		}
++		if (pair && said == 1 && gStartTwice != 0) {
++			delay_for_interval(20000, NSEC_PER_USEC);
++			ctl[CTL_START / 4] = 1;
++			__builtin_arm_dsb(0xf);
++			IOLog("MiniIOMobileFramebuffer: fb_start_twice: CTL_START written again\n");
++		}
+ 	}
+ 	hakios_mmio_watch(NULL, 0);
+ }
