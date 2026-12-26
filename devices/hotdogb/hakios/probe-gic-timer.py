@@ -3,8 +3,14 @@
 
 The question this answers: the virtual timer is armed and fires, and no interrupt is ever taken.
 At every log line this keeps the core, the timer, the CPU interface and this processor's
-redistributor; at the line before the wait that stops the boot it also brings the timer due at
-once and watches whether the controller raises it.
+redistributor.
+
+The log-line hook is READ-ONLY now. It used to write CNTV_CTL / CNTV_TVAL (make the timer due,
+then "nothing due for a while", 0x7fffffff) at every line -- which overwrote the deadline the
+kernel had armed and left threads waiting on the next wakeup asleep for good: init's first sleep
+could hang, and a boot could freeze some 40 s later, with the GIC snapshot at the last line
+looking perfectly healthy (CNTV armed, nothing pending or active). The measurement was the
+freeze. The GIC init fixes it brought (stale active/pending cleared, DSB and RWP waits) stay.
 
 Group 0's registers must not be touched: with GICD_CTLR.DS == 0 they belong to the secure state,
 and ICC_HPPIR0_EL1 / ICC_IGRPEN0_EL1 read from a non-secure EL1 are undefined instructions --
@@ -175,15 +181,10 @@ LOG_NEW = '''	bool locked;
 
 	{
 		/*
-		 * hakios: the state at this line, overwritten at every line, so that "oem peek" reads
-		 * what the last line the kernel wrote saw (see gic_v3_irq.c). This is the only place a
-		 * boot is known to be alive with its GIC set up: the heartbeat is a STARTUP(EARLY_BOOT)
-		 * call, before gic_v3_irq_init() has given this kernel an address for anything.
-		 *
-		 * Group 0's registers (ICC_HPPIR0_EL1, ICC_IGRPEN0_EL1) are not read here or anywhere
-		 * else: with GICD_CTLR.DS == 0 they belong to the secure state, and a non-secure access
-		 * to them is an undefined instruction -- reading them killed three builds at their
-		 * first log line.
+		 * hakios: read-only snapshot at this line, overwritten at every line (oem peek reads
+		 * what the last line saw). Nothing here writes a register: an earlier version made
+		 * the timer due and moved its deadline far away at every line, which wiped the
+		 * deadline the kernel had armed and left threads that waited on it asleep for good.
 		 */
 		extern uint64_t hakios_gic_probe[];
 		uint64_t gicd = hakios_gic_probe[30], gicr = hakios_gic_probe[31];
@@ -197,167 +198,23 @@ LOG_NEW = '''	bool locked;
 		hakios_gic_probe[18] = __builtin_arm_rsr64("ICC_PMR_EL1");
 		hakios_gic_probe[19] = __builtin_arm_rsr64("ICC_CTLR_EL1");
 		hakios_gic_probe[26] = __builtin_arm_rsr64("CNTVCT_EL0");
-		if ((hakios_gic_probe[12] & 0x80) == 0) {     /* hakios: PSTATE.I clear, IRQ listened to */
-			hakios_gic_probe[61]++;
-			hakios_gic_probe[62] = hakios_gic_probe[53] + 1;
-		}
 		if (gicd != 0) {
-			hakios_gic_probe[20] = *(volatile uint32_t *)(gicd + 0x0000);        /* GICD_CTLR */
+			hakios_gic_probe[20] = *(volatile uint32_t *)(gicd + 0x0000);
 		}
 		if (gicr != 0) {
-			hakios_gic_probe[21] = *(volatile uint32_t *)(gicr + 0x0014);        /* GICR_WAKER */
-			hakios_gic_probe[22] = *(volatile uint32_t *)(gicr + 0x10200);       /* GICR_ISPENDR0 */
-			hakios_gic_probe[23] = *(volatile uint32_t *)(gicr + 0x10100);       /* GICR_ISENABLER0 */
-			hakios_gic_probe[24] = *(volatile uint32_t *)(gicr + 0x10380);       /* GICR_ISACTIVER0 */
-			hakios_gic_probe[32] = *(volatile uint32_t *)(gicr + 0x10080);       /* GICR_IGROUPR0 */
-			hakios_gic_probe[33] = *(volatile uint32_t *)(gicr + 0x10d00);       /* GICR_IGRPMODR0 */
+			hakios_gic_probe[21] = *(volatile uint32_t *)(gicr + 0x0014);
+			hakios_gic_probe[22] = *(volatile uint32_t *)(gicr + 0x10200);
+			hakios_gic_probe[23] = *(volatile uint32_t *)(gicr + 0x10100);
+			hakios_gic_probe[24] = *(volatile uint32_t *)(gicr + 0x10380);
+			hakios_gic_probe[32] = *(volatile uint32_t *)(gicr + 0x10080);
+			hakios_gic_probe[33] = *(volatile uint32_t *)(gicr + 0x10d00);
 			hakios_gic_probe[25] = *(volatile uint8_t *)(gicr + 0x10400 + 27) |
-			    ((uint64_t)*(volatile uint8_t *)(gicr + 0x10400 + 28) << 8);    /* priorities */
+			    ((uint64_t)*(volatile uint8_t *)(gicr + 0x10400 + 28) << 8);
 		}
 		hakios_gic_probe[34]++;
-		/*
-		 * The line itself, eight characters of it: loader_live is declared further down this
-		 * file than this function, so which line it was is kept here instead -- the last line
-		 * the kernel wrote is then read as text out of "oem peek".
-		 */
 		hakios_gic_probe[35] = 0;
 		for (int i = 0; i < 8 && line[i] != 0; i++) {
 			hakios_gic_probe[35] |= (uint64_t)(uint8_t)line[i] << (8 * i);
-		}
-	}
-
-	/*
-	 * hakios: this boot stops at a wait for the clock, and the line before it says so. Here the
-	 * timer is brought due at once and the core watched for it, with the interrupt as the kernel
-	 * has it (DAIF's IRQ clear, so one that arrives is taken and handled): [37]/[38] are the
-	 * core and the interface a moment after it came due, [40]/[41] over the polls after,
-	 * [43]/[44] what was taken meanwhile. The deadline is then put far away again, so the boot
-	 * goes on as it would have.
-	 */
-	/*
-	 * hakios: once, at the first line this kernel logs after its own GIC is in place, the timer
-	 * is brought due at once and the core watched for it: [36] CNTV_CTL_EL0 when it came due
-	 * (ISTATUS says so), [37] ISR_EL1 then, [38] ICC_HPPIR1_EL1 then, [39] how many reads of
-	 * CNTV_CTL_EL0 it took, [40] ISR_EL1 OR-ed over the polls after, [41] ICC_HPPIR1_EL1 at its
-	 * lowest over them, [42] at the end, [43]/[44] the interrupts taken meanwhile (this driver's,
-	 * the timer's), [45] what CNTV_CTL_EL0 was before, [46] ISR_EL1 after the deadline was moved.
-	 *
-	 * An interrupt of a level-triggered PPI is pending to this core the moment the timer comes
-	 * due -- ISR_EL1's bit 8 does not care what PSTATE masks, so this says which side fails with
-	 * the core unable to take it: [40] bit 8 set with [41] 27 is a controller and an interface
-	 * that are asking and a core that is not reaching its vector; [40] 0 with [41] 1023 is a
-	 * controller that never raises the line at all.
-	 *
-	 * A previous build hung this on the "  sleeping <n> ms" line by matching its text, and it
-	 * never ran: init's printf does not come through loader_log_line() at all -- only the
-	 * kernel's own kprintf does (21 lines, the last of them an exception report).
-	 */
-	{
-		extern uint64_t hakios_gic_probe[];
-
-		if (hakios_gic_probe[31] != 0) {
-			uint64_t gicr = hakios_gic_probe[31];
-			uint64_t ctl0 = __builtin_arm_rsr64("CNTV_CTL_EL0");
-			uint64_t ctl = 0, isr = 0, hpp, low = 0xffffffffu;
-			int i;
-
-			/*
-			 * The timer brought due at once, at every line: whether the core is masked does not
-			 * matter, a level-triggered interrupt is pending to the core the moment it is raised
-			 * and ISR_EL1 says so whatever DAIF holds. What is recorded is the last line's.
-			 */
-			__builtin_arm_wsr64("CNTV_CTL_EL0", 1);          /* enabled, not masked */
-			__builtin_arm_wsr64("CNTV_TVAL_EL0", 2000);
-			__builtin_arm_isb(0xf);
-			for (i = 0; i < 200000; i++) {
-				ctl = __builtin_arm_rsr64("CNTV_CTL_EL0");
-				if ((ctl & 4) != 0) {
-					break;
-				}
-			}
-			hakios_gic_probe[36] = ctl;
-			hakios_gic_probe[37] = __builtin_arm_rsr64("ISR_EL1");
-			hakios_gic_probe[38] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-			hakios_gic_probe[56] = *(volatile uint32_t *)(gicr + 0x10200);   /* GICR_ISPENDR0 */
-			hakios_gic_probe[57] = *(volatile uint32_t *)(gicr + 0x10380);   /* GICR_ISACTIVER0 */
-			hakios_gic_probe[39] = (uint64_t)i;
-			for (i = 0; i < 4000; i++) {
-				isr |= __builtin_arm_rsr64("ISR_EL1");
-				hpp = __builtin_arm_rsr64("ICC_HPPIR1_EL1") & 0xffffff;
-				if (hpp < low) {
-					low = hpp;
-				}
-			}
-			hakios_gic_probe[40] = isr;
-			hakios_gic_probe[41] = low;
-			hakios_gic_probe[53]++;
-			if ((ctl & 4) != 0) {
-				hakios_gic_probe[54]++;
-			}
-			if ((isr & 0x100) != 0) {
-				hakios_gic_probe[55]++;
-			}
-			__builtin_arm_wsr64("CNTV_TVAL_EL0", 0x7fffffffu);   /* nothing due for a while */
-			__builtin_arm_wsr64("CNTV_CTL_EL0", ctl0 & 1);
-			__builtin_arm_isb(0xf);
-
-			/*
-			 * Once: an interrupt no timer can be blamed for (SGI 0), and PPI 27 pending by
-			 * software -- the same number with no timer in the way. [46] is the frame's own
-			 * readback of the write that asked for it.
-			 */
-			if (hakios_gic_probe[58] == 0) {
-				hakios_gic_probe[58] = 1;
-				*(volatile uint32_t *)(gicr + 0x10080) |= 1u;     /* GICR_IGROUPR0, bit 0 */
-				*(volatile uint32_t *)(gicr + 0x10100) |= 1u;     /* GICR_ISENABLER0, bit 0 */
-				__builtin_arm_dsb(0xf);
-				*(volatile uint32_t *)(gicr + 0x10200) = 1u;      /* GICR_ISPENDR0, bit 0 */
-				__builtin_arm_dsb(0xf);
-				__builtin_arm_isb(0xf);
-				hakios_gic_probe[42] = __builtin_arm_rsr64("ISR_EL1");
-				hakios_gic_probe[43] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-				*(volatile uint32_t *)(gicr + 0x10280) = 1u;      /* GICR_ICPENDR0, bit 0 */
-
-				*(volatile uint32_t *)(gicr + 0x10200) = 1u << 27;   /* GICR_ISPENDR0, bit 27 */
-				__builtin_arm_dsb(0xf);
-				__builtin_arm_isb(0xf);
-				hakios_gic_probe[44] = __builtin_arm_rsr64("ISR_EL1");
-				hakios_gic_probe[45] = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
-				hakios_gic_probe[46] = *(volatile uint32_t *)(gicr + 0x10200);
-				*(volatile uint32_t *)(gicr + 0x10280) = 1u << 27;   /* GICR_ICPENDR0, bit 27 */
-				__builtin_arm_dsb(0xf);
-				__builtin_arm_isb(0xf);
-				hakios_gic_probe[47] = *(volatile uint32_t *)(gicr + 0x10100);
-				hakios_gic_probe[48] = __builtin_arm_rsr64("ISR_EL1");
-				hakios_gic_probe[51] = *(volatile uint32_t *)(gicr + 0x0c04);   /* GICR_ICFGR1 */
-			}
-			hakios_gic_probe[49] = hakios_gic_probe[8];
-			hakios_gic_probe[50] = hakios_gic_probe[9];
-			/*
-			 * Late in the boot, with the core listening, an interrupt no hardware line is
-			 * involved in: SGI 0, made pending by writing this frame. If the core takes it
-			 * ([65] above [64]), then the line from the controller to the core and the
-			 * exception path both work late, and only the timer's own PPI never arrives.
-			 */
-			if ((hakios_gic_probe[12] & 0x80) == 0 && hakios_gic_probe[53] >= 20 && hakios_gic_probe[63] == 0) {
-				int j;
-
-				hakios_gic_probe[63] = 1;
-				hakios_gic_probe[64] = hakios_gic_probe[8];
-				*(volatile uint32_t *)(gicr + 0x10080) |= 1u;     /* GICR_IGROUPR0, bit 0 */
-				*(volatile uint32_t *)(gicr + 0x10100) |= 1u;     /* GICR_ISENABLER0, bit 0 */
-				__builtin_arm_dsb(0xf);
-				*(volatile uint32_t *)(gicr + 0x10200) = 1u;      /* GICR_ISPENDR0, bit 0 */
-				__builtin_arm_dsb(0xf);
-				__builtin_arm_isb(0xf);
-				for (j = 0; j < 200000 && hakios_gic_probe[8] == hakios_gic_probe[64]; j++) {
-					/* wait for the core to take it */
-				}
-				hakios_gic_probe[65] = hakios_gic_probe[8];
-				hakios_gic_probe[66] = __builtin_arm_rsr64("ISR_EL1");
-				hakios_gic_probe[67] = (uint64_t)j;
-			}
-			hakios_gic_probe[52] = ctl0;
 		}
 	}
 
