@@ -25,6 +25,8 @@ arcturus-a6xx-fui.patch
 arcturus-macos-arch.patch
 # Arcturus Engine: Adreno 640 chip tables (SM8150, chip 0x06040001)
 arcturus-a640.patch
+# Arcturus Engine: a tile's framebuffer fetch names its GMEM bin at the GPU address (GMEM_BASE 0x100000 on the A640)
+arcturus-gmem-base.patch
 # Modem / SIM: SM8150 MPSS bring-up over APCS + QMI UIM/NAS probe
 modem_sm8150.patch
 # Display: display_probe diagnostics, DPU 5/6 interface flush bit, scanout/flip config

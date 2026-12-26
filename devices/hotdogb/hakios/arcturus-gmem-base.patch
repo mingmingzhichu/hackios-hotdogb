@@ -1,0 +1,35 @@
+diff --git a/graphics/arcturus/include/arcturus-engine/a6xx.hpp b/graphics/arcturus/include/arcturus-engine/a6xx.hpp
+--- a/graphics/arcturus/include/arcturus-engine/a6xx.hpp
++++ b/graphics/arcturus/include/arcturus-engine/a6xx.hpp
+@@ -1412,6 +1412,7 @@
+ inline constexpr uint32_t kSysmemPerCcuDepthCacheSize = 0x10000;  // not-in-headers: freedreno_devices.h __info14 .sysmem_per_ccu_depth_cache_size (65536)
+ inline constexpr uint32_t kSysmemPerCcuColorCacheSize = 0x10000;  // not-in-headers: freedreno_devices.h __info14 .sysmem_per_ccu_color_cache_size (65536)
+ // tiled rendering: the on-chip memory and the tile grid (the Adreno 640 has 1 MB of GMEM: board gpu { gmem-kb = <1024> })
++inline constexpr uint32_t kGmemBase = 0x100000;                    // the A640's 1 MB UCHE window at 0x100000 (drivers/board/adreno.c GMEM_BASE, msm param 6); a framebuffer fetch's texture descriptor names GMEM by GPU address
+ inline constexpr uint32_t kGmemBytes = 1024 * 1024;
+ inline constexpr uint32_t kGmemCcuColorCacheFraction = 4;          // not-in-headers: freedreno_devices.py a6xx_gen4 gmem_ccu_color_cache_fraction QUARTER
+ inline constexpr uint32_t kTileAlignW = 32, kTileAlignH = 16;      // not-in-headers: freedreno_devices.py a6xx_gen4 tile_align_w/h
+diff --git a/graphics/arcturus/src/render.cpp b/graphics/arcturus/src/render.cpp
+--- a/graphics/arcturus/src/render.cpp
++++ b/graphics/arcturus/src/render.cpp
+@@ -719,8 +719,9 @@
+             if (gmem != nullptr) {
+                 // In a tile the attachment is its bin in GMEM, which the fetch reads where the draws before it in the
+                 // tile left it (tu_emit_input_attachments' patch for GMEM): GMEM's layout, the bin's width a row, the bin
+-                // at GMEM's base (0 on this chip: the kernel's GMEM_BASE, as Linux answers for the A650 family) plus the
+-                // attachment's place; the TP takes the tile's corner off the coordinates (SP_TP_WINDOW_OFFSET). No
++                // at GMEM's base (0x100000 on the A640, the kernel's GMEM_BASE: turnip calls it gmem_base and adds it,
++                // tu_cmd_buffer.cc:1946 gmem_base + gmem_offset) plus the attachment's place; the TP takes the tile's
++                // corner off the coordinates (SP_TP_WINDOW_OFFSET). No
+                 // swap: GMEM holds the components in the RB's order, and the store puts the swap back.
+                 // A multisample one keeps its descriptor's sample count, its row the bin's width of all its samples
+                 // (turnip's cpp: the format's bytes times the samples), and is read a sample at a time as in memory.
+@@ -728,7 +729,7 @@
+                 d.dword[0] |= A6XX_TEX_CONST_0_TILE_MODE(TILE6_2);
+                 d.dword[2] = A6XX_TEX_CONST_2_TYPE(A6XX_TEX_2D) | A6XX_TEX_CONST_2_PITCH(gmem->binW * a.texture->info().bytesPerPixel * a.texture->samples());
+                 d.dword[3] = 0;
+-                d.dword[4] = gmem->base[kt.fbTarget - 1u];
++                d.dword[4] = kGmemBase + gmem->base[kt.fbTarget - 1u];
+                 d.dword[5] &= A6XX_TEX_CONST_5_DEPTH__MASK;
+                 for (uint32_t w = 6; w < 16; w++) d.dword[w] = 0;
+             }
