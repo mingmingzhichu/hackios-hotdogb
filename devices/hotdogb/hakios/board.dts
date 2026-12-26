@@ -72,8 +72,7 @@
 		// in the table, so the 499.2 MHz / SVS_L2 rung (level 224) is left out for now:
 		speeds-khz = <257000 345000 427000 585000 675000>;
 		speed-levels = <64 128 192 256 320>; // LOW_SVS, SVS, SVS_L1, NOM, NOM_L1
-		default-speed = <4>;            // 585 MHz (NOM): 427 was what it booted at, and the GPU's work then takes
-		                                // a third longer; 675 (NOM_L1) stays one boot-arg away: adreno_speed=5
+		default-speed = <5>;            // 675 MHz (NOM_L1): this bin's top. 585 is adreno_speed=4, 427 is 3
 	};
 
 	// Temperature: the SM8150's two TSENS controllers (soc.dtsi thermal { }: 0xc263000 and 0xc265000,
