@@ -1,0 +1,20 @@
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index f7cf1c1..17ed908 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -198,13 +198,13 @@ static TUNABLE(uint32_t, gIntfBit, "fb_intf_bit", 0xffffffff);   /* (the bit 31
+ /* fb_tear: 0 leave the firmware's tearcheck, 1 turn it off, 2 program it the way SDE does (height 0xfff0,
+  * init/start 0x960, rd_ptr 0x961, threshold 4/4, wrcount 0x965, external TE bit kept, block restarted),
+  * 3 the firmware's values with the block restarted (TEAR_CHECK_EN 1 -> 0 -> 1) */
+-static TUNABLE(uint32_t, gTear, "fb_tear", 0);
++static TUNABLE(uint32_t, gTear, "fb_tear", 2);   /* (2 by default: the SDE values, with autorefresh off: clean frames) */
+ static TUNABLE(uint32_t, gStartTwice, "fb_start_twice", 0);
+ static TUNABLE(uint32_t, gKickGapMs, "fb_kick_gap_ms", 20);   /* (fb_start_twice: ms between the two kicks) */
+ /* fb_autorefresh: 0xffffffff leave the interface's autorefresh word (0x2b4) as the firmware left it (enabled with a
+  * frame count of 1); 0 turn it off (SDE's state in normal use: every frame is started by CTL_START alone); N = enable
+  * with a frame count of N */
+-static TUNABLE(uint32_t, gAutoRefresh, "fb_autorefresh", 0xffffffff);
++static TUNABLE(uint32_t, gAutoRefresh, "fb_autorefresh", 0);   /* (off by default: CTL_START alone drives frames) */
+ /*
+  * Boot-arg fb_small=0: the drawers anywhere, as before. By default, on a phone with slower cores
+  * (three Cortex-A55 beside four A78 on a Snapdragon 780G), the presenter and its helpers are bound to those, one

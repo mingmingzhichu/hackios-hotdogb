@@ -48,3 +48,5 @@ display_tear.patch
 display_tear2.patch
 # Display: fb_autorefresh knob (0 = clear INTF_TEAR_AUTOREFRESH_CONFIG 0x2b4 that the firmware left enabled)
 display_auto.patch
+# Display defaults: tearcheck SDE values and autorefresh off (fmt=fb_bars clean full screen on down57)
+display_defaults.patch
