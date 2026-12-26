@@ -41,6 +41,8 @@ arcturus-gmem-base.patch
 arcturus-gmem-blur.patch
 # Arcturus Engine: metal_fs64=1 compiles fragment stages for waves of 64 (A/B toggle, off by default)
 arcturus-fs64.patch
+# Arcturus Engine: 6 compile lanes and 24 pending specializations (icon churn was stalling commits waiting for a slot; an experiment)
+arcturus-spec-more.patch
 # Window server: CA_HEARTBEAT_RATE from the panel's refresh (90 Hz) so CoreAnimation tells apps more than 60 (upstream #40)
 inject-heartbeat.patch
 # Modem / SIM: SM8150 MPSS bring-up over APCS + QMI UIM/NAS probe
@@ -59,3 +61,5 @@ display-intf-probe.patch
 display-te.patch
 # Battery: per-board gauge model from board.dts battery { } (cell resistance, how far the gauge may differ): hotdogb cell and gauge
 battery_model.patch
+# Thermal: begin holding the frequencies back at 75.0 C and clear at 68.0 C (was 70/62: the phone sits at 71-75 under load and lost 1-3 rows to the oscillation)
+thermal-75c.patch

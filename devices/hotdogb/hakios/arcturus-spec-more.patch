@@ -1,0 +1,20 @@
+--- a/graphics/arcturus/runtime/ArcturusEngineCA.m
++++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
+@@ -10318,7 +10318,7 @@
+  * change as the map moves, and with 64 at most and each new one drawn first by the uber shader, the pass that draws it
+  * took 25-27 ms of the GPU in frame after frame once the 64 were spent (tour drw1, 25.11: exactly 64 of them in half a
+  * minute of Maps). */
+-#define HM_SPEC_QUEUES 4
++#define HM_SPEC_QUEUES 6
+ #define HM_SPEC_MAX 1024
+ #define HM_SPEC_SYNC_AFTER 8
+ #define HM_SPEC_SYNC_US 1200
+@@ -10346,7 +10346,7 @@
+ hm_spec_pending_max(void)
+ {
+ 	static int at = -1;
+-	static unsigned most = 12;
++	static unsigned most = 24;
+ 	char val[32] = {0};
+ 
+ 	if (at < 0) {
