@@ -35,3 +35,5 @@ display_trigger.patch
 display_pair.patch
 # Display command mode: SDE tearcheck values + autorefresh off (fixes the garbled top); fb_bars self-test; swap lines via IOLog
 display_cmd_mode.patch
+# Battery: per-board gauge model from board.dts battery { } (cell resistance, how far the gauge may differ): hotdogb cell and gauge
+battery_model.patch

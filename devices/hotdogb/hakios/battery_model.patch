@@ -1,0 +1,109 @@
+diff --git a/drivers/board/battery.c b/drivers/board/battery.c
+--- a/drivers/board/battery.c
++++ b/drivers/board/battery.c
+@@ -286,13 +286,17 @@
+ 	/* (a current that cannot be is none: battery_core.h, BAT_MOST_MA) */
+ 	const int ma = sample->current_ma >= -BAT_MOST_MA && sample->current_ma <= BAT_MOST_MA ? sample->current_ma : 0;
+ 	const int gaining = external && ma < BAT_GAINING_MA;
++	const struct hakios_board *board = hakios_board();
++	const int r_mohm = board != NULL && board->battery.r_mohm != 0 ? (int)board->battery.r_mohm : BAT_R_MOHM;
++	const int agree_tenths = board != NULL && board->battery.agree_tenths != 0 ? board->battery.agree_tenths : BAT_AGREE_TENTHS;
+ 	struct hakios_battery_state state;
+ 
+ 	if (battery_source_dsp) {
+ 		return;
+ 	}
+ 	battery_shown_tenths = bat_shown_tenths(battery_shown_tenths,
+-	    bat_estimate_tenths(sample->soc_percent, (sample->flags & LOADER_BATTERY_SOC_ESTIMATED) != 0, mv, ma), gaining);
++	    bat_estimate_tenths_r(sample->soc_percent, (sample->flags & LOADER_BATTERY_SOC_ESTIMATED) != 0, mv, ma,
++	        r_mohm, agree_tenths), gaining);
+ 	if (battery_shown_override <= 100) {
+ 		battery_shown_tenths = (int)battery_shown_override * 10;
+ 	}
+diff --git a/drivers/board/battery_core.h b/drivers/board/battery_core.h
+--- a/drivers/board/battery_core.h
++++ b/drivers/board/battery_core.h
+@@ -44,9 +44,15 @@
+ 
+ /* the open-circuit voltage of a cell that reads MV with DISCHARGE_MA flowing out of it */
+ static inline int
++bat_ocv_mv_r(int mv, int discharge_ma, int r_mohm)
++{
++	return mv + discharge_ma * r_mohm / 1000;
++}
++
++static inline int
+ bat_ocv_mv(int mv, int discharge_ma)
+ {
+-	return mv + discharge_ma * BAT_R_MOHM / 1000;
++	return bat_ocv_mv_r(mv, discharge_ma, BAT_R_MOHM);
+ }
+ 
+ /* the charge at an open-circuit voltage, tenths of a percent */
+@@ -73,19 +79,25 @@
+  * when it agrees with the voltage's, else the voltage's. MV < 0: no voltage, and the firmware's figure as it is.
+  */
+ static inline int
+-bat_estimate_tenths(int gauge_percent, int gauge_estimated, int mv, int discharge_ma)
++bat_estimate_tenths_r(int gauge_percent, int gauge_estimated, int mv, int discharge_ma, int r_mohm, int agree_tenths)
+ {
+ 	int from_voltage;
+ 
+ 	if (mv < 0) {
+ 		return gauge_percent * 10;
+ 	}
+-	from_voltage = bat_tenths_at(bat_ocv_mv(mv, discharge_ma));
++	from_voltage = bat_tenths_at(bat_ocv_mv_r(mv, discharge_ma, r_mohm));
+ 	if (gauge_estimated || gauge_percent < 0) {
+ 		return from_voltage;
+ 	}
+-	return gauge_percent * 10 - from_voltage <= BAT_AGREE_TENTHS && from_voltage - gauge_percent * 10 <= BAT_AGREE_TENTHS ?
++	return gauge_percent * 10 - from_voltage <= agree_tenths && from_voltage - gauge_percent * 10 <= agree_tenths ?
+ 	       gauge_percent * 10 : from_voltage;
++}
++
++static inline int
++bat_estimate_tenths(int gauge_percent, int gauge_estimated, int mv, int discharge_ma)
++{
++	return bat_estimate_tenths_r(gauge_percent, gauge_estimated, mv, discharge_ma, BAT_R_MOHM, BAT_AGREE_TENTHS);
+ }
+ 
+ /*
+diff --git a/drivers/board/board.h b/drivers/board/board.h
+--- a/drivers/board/board.h
++++ b/drivers/board/board.h
+@@ -143,6 +143,13 @@
+ 		                                 * boot-arg panel_hz= */
+ 	} backlight;
+ 
++	/* the battery's gauge model (board: battery { }; board/battery_core.h): what differs from one phone's cell to
++	 * the next. 0: the built-in values (BAT_R_MOHM, BAT_AGREE_TENTHS) */
++	struct {
++		uint32_t r_mohm;                 /* cell and path resistance, milliohms */
++		int32_t agree_tenths;            /* the gauge is believed within this many tenths of a percent of the voltage's */
++	} battery;
++
+ 	/* the Adreno's blocks (soc: adreno { }); what differs from one phone to the next is gpu { } below */
+ 	struct {
+ 		uint32_t gpu, gmu, gpucc, cx_misc, rscc, smmu, pdc;
+diff --git a/tools/boards.py b/tools/boards.py
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -134,6 +134,7 @@
+     'backlight': {'type': (('dcs', 'soft', 'none'), True), 'panel_mode': (('command', 'video'), False),
+                   'min': (int, False), 'max': (int, False), 'restore': (int, False), 'bytes': (int, False),
+                   'byte_order': (('msb-first', 'lsb-first'), False), 'hz': (int, False)},
++    'battery': {'r_mohm': (int, True), 'agree_tenths': (int, False)},
+     'thermal': {'floor_mhz': ([int], False)},
+     'torch': {'flash': (int, True), 'alarm': (int, True)},
+     'haptic': {'sda': (int, True), 'scl': (int, True), 'reset': (int, True), 'interrupt': (int, True),
+@@ -1043,6 +1044,9 @@
+             ]
+         else:
+             out.append(f'\t\t.backlight = {{ .type = {kind} }},')
++        battery = board.get('battery')
++        if battery:
++            out.append(f'\t\t.battery = {{ .r_mohm = {battery["r_mohm"]}, .agree_tenths = {battery.get("agree_tenths", 0)} }},')
+         virtio = soc.get('virtio')
+         if virtio:
+             out.append(f'\t\t.virtio = {{ .mmio = {virtio["mmio"]:#010x}, .transports = {virtio["transports"]} }},')
