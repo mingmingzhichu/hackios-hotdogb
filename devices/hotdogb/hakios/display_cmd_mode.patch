@@ -1,0 +1,266 @@
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 5c1929f..7bd5152 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -187,6 +187,17 @@ static TUNABLE(uint32_t, gThreads, "fb_threads", 4);
+  * On by default (fb_yuv=0: such a layer is left out, as before); a swap without one is drawn as before either way.
+  */
+ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
++/*
++ * Boot-arg fb_bars=1: instead of drawing the window server's layers, fill the panel's framebuffer with four colour bars
++ * (red, green, blue, white) and flush it -- the display path tested without the profile's drawing code.
++ */
++static TUNABLE(uint32_t, gBars, "fb_bars", 0);
++/* fb_tear: 0 leave the firmware's tearcheck, 1 turn it off, 2 (the default) program it the way SDE does:
++ * SYNC_CONFIG_HEIGHT 0xfff0, init/start = panel height, rd_ptr_irq height + 1, thresholds 4/4, wrcount height + 5,
++ * the block restarted.  fb_autorefresh: 0 (the default) turns the interface's autorefresh word off so every frame is
++ * started by CTL_START alone; N keeps it enabled with a frame count of N; 0xffffffff leaves it as the firmware left it */
++static TUNABLE(uint32_t, gTear, "fb_tear", 2);
++static TUNABLE(uint32_t, gAutoRefresh, "fb_autorefresh", 0);
+ /*
+  * Boot-arg fb_small=0: the drawers anywhere, as before. By default, on a phone with slower cores
+  * (three Cortex-A55 beside four A78 on a Snapdragon 780G), the presenter and its helpers are bound to those, one
+@@ -289,7 +300,17 @@ extern "C" void hakios_cpufreq_hint(void);   /* board/adreno.c: "THE BUS HUNG" *
+ #define CTL_FLUSH_MASK_CTL      (1u << 17)              /* (the control block's own bit, set with a mixer) */
+ #define CTL_FLUSH_DSC           (1u << 22)              /* (DSC_IDX: CTL_DSC_FLUSH's bits) */
+ #define CTL_INTF_FLUSH          0x110
+-#define CTL_FLUSH_INTF          (1u << 31)              /* (dpu_hw_ctl.c: INTF_IDX, with CTL_INTF_FLUSH's bit for the interface) */
++/* (sde_hw_ctl.c, SDE_CTL_ACTIVE_CFG -- how SM8150's control path flushes: CTL_DSC_FLUSH 0x104 and CTL_INTF_FLUSH 0x110
++ * hold one bit per block, while CTL_FLUSH carries group bits that say "take them too": bit 31 INTF_IDX (which triggers
++ * CTL_INTF_FLUSH, its value 1 << intf index from intf_flush_tbl) and bit 22 DSC_IDX (CTL_DSC_FLUSH).  The intf_tbl of the
++ * older path (31/30/29/28) does not apply here: with bit 30 written, 30 ms after a start CTL_FLUSH still read
++ * 0x40000000 and CTL_INTF_FLUSH read 2 -- bit 30 is PERIPH_IDX and was never taken) */
++static inline uint32_t
++ctlFlushIntf(uint32_t index)
++{
++	(void) index;
++	return 1u << 31;                /* (INTF_IDX, the group bit; CTL_INTF_FLUSH carries 1 << interface index) */
++}
+ class IOMobileFramebuffer;
+ static IOMobileFramebuffer * gFlipping;         /* the one that flips, for hakios_display_quiesce() */
+ 
+@@ -970,7 +991,7 @@ IOMobileFramebuffer::start(IOService * provider)
+ 	fColumnWeight = IONewZero(uint16_t, fPanelWidth);
+ 	fDiff = gDiff != 0;
+ 	fDiffLeft = fDiffTop = ~0u;
+-	printf("MiniIOMobileFramebuffer: display %ux%u on a panel of %ux%u (%u bytes per row)\n", fWidth, fHeight,
++	IOLog("MiniIOMobileFramebuffer: display %ux%u on a panel of %ux%u (%u bytes per row)\n", fWidth, fHeight,
+ 	    fPanelWidth, fPanelHeight, fRowBytes);
+ 	flipStart();
+ 	if (fFlipCount != 0) {
+@@ -1057,6 +1078,35 @@ mapPhysical(uint64_t phys, uint64_t length, IOOptionBits cache)
+ 	return map != NULL ? (void *) map->getVirtualAddress() : NULL;     /* (the map is kept: never released) */
+ }
+ 
++/* fb_tear: the interface's tearcheck block, left enabled by the firmware with a height of 0xffff and wrcount 0 --
++ * values unlike the ones SDE programs (0xfff0, height+4+1); in command mode it is what gates a frame's read
++ * pointer against the panel's own scanning */
++static void
++tearSetup(volatile uint32_t * intf, uint32_t height)
++{
++	if (gTear == 1) {
++		intf[0x284 / 4] = 0;                 /* (TEAR_CHECK_EN) */
++	} else if (gTear == 2) {
++		/* (sde_encoder_phys_cmd_tearcheck_config: SYNC_CONFIG_HEIGHT 0xfff0, init/start = vdisplay, rd_ptr_irq vdisplay+1,
++		 * threshold start 4 continue 4, SYNC_WRCOUNT start + threshold + 1.  The external TE bit (bit 20) and the vsync
++		 * count stay as the firmware had them: SDE sets hw_vsync_mode 0 at setup and connects the external TE right
++		 * after the first kickoff, so in steady state both are set.  The block is turned off then on again so its
++		 * counters restart with the new values) */
++		const uint32_t vsync = intf[0x288 / 4];
++
++		intf[0x288 / 4] = (vsync & ((1u << 20) | 0xffu)) | (1u << 19);
++		intf[0x28c / 4] = 0xfff0u;
++		intf[0x294 / 4] = height;
++		intf[0x2a0 / 4] = height;
++		intf[0x2a4 / 4] = height + 1;
++		intf[0x29c / 4] = (4u << 16) | 4u;
++		intf[0x290 / 4] = height + 4 + 1;
++		intf[0x284 / 4] = 0;
++		delay_for_interval(1000, NSEC_PER_USEC);
++		intf[0x284 / 4] = 1;
++	}
++}
++
+ /*
+  * Flipping's buffers and registers (gFlip), once the panel's geometry is known. Off -- frames written into the one buffer
+  * as before -- unless the board names the pipe, the control path and the reservation, and the pipe is seen fetching the
+@@ -1153,6 +1203,15 @@ IOMobileFramebuffer::flipStart(void)
+ 		}
+ 	}
+ 	fIntfRegs = board->display.intf != 0 ? (volatile uint32_t *) mapPhysical(board->display.intf, 0x1000, kIOMapInhibitCache) : NULL;
++	if (fIntfRegs != NULL) {
++		tearSetup(fIntfRegs, fPanelHeight);
++		if (gAutoRefresh != 0xffffffffu) {
++			/* (INTF_TEAR_AUTOREFRESH_CONFIG 0x2b4: bit 31 enable, frame count low 16.  The firmware leaves it
++			 * enabled with a count of 1, i.e. the interface re-triggers frames on its own; with our CTL_START
++			 * as well DSI reported MDP FIFO underflow and stayed busy.  SDE keeps it off in normal use) */
++			fIntfRegs[0x2b4 / 4] = gAutoRefresh != 0 ? (0x80000000u | (gAutoRefresh & 0xffffu)) : 0;
++		}
++	}
+ 	fFlipPhys[0] = vinfo.v_physaddr;
+ 	fFlipVirt[0] = fBase;
+ 	/*
+@@ -1404,7 +1463,7 @@ IOMobileFramebuffer::flipSettle(void)
+ 				fCtlRegs[CTL_DSC_FLUSH / 4] = 3u;
+ 			}
+ 			fCtlRegs[CTL_INTF_FLUSH / 4] = 1u << fIntfIndex;
+-			fCtlRegs[CTL_FLUSH / 4] = (1u << fFlipBit) | CTL_FLUSH_INTF |
++			fCtlRegs[CTL_FLUSH / 4] = (1u << fFlipBit) | ctlFlushIntf(fIntfIndex) |
+ 			    (fPipe2Regs != NULL ? ((1u << fFlipBit2) | CTL_FLUSH_LM0 | (CTL_FLUSH_LM0 << 1) | CTL_FLUSH_MASK_CTL | CTL_FLUSH_DSC) : 0);
+ 			fCtlRegs[CTL_START / 4] = 1;
+ 			fBase = fFlipVirt[0];
+@@ -1447,7 +1506,7 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
+ 	}
+ 	hakios_mmio_watch("ctl0 CTL_INTF_FLUSH", ctlPhys + CTL_INTF_FLUSH);
+ 	ctl[CTL_INTF_FLUSH / 4] = 1u << intf;
+-	flush = (1u << bit) | CTL_FLUSH_INTF;
++	flush = (1u << bit) | ctlFlushIntf(intf);
+ 	if (pair) {
+ 		/* (a 1080-wide DSC panel in two 540-wide halves, each with its own pipe, mixer and DSC encoder (SM8150's DPU 5):
+ 		 * both pipes fetch the new frame, both mixers and the DSC pair latch it, and the interface takes it -- without
+@@ -1468,9 +1527,9 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
+ 
+ 		if (said < 2) {
+ 			said++;
+-			IOLog("MiniIOMobileFramebuffer: flushing frame %#llx through %s: CTL_FLUSH %#x%s; after start CTL_FLUSH %#x CTL_START %#x\n",
++			IOLog("MiniIOMobileFramebuffer: flushing frame %#llx through %s: CTL_FLUSH %#x%s\n",
+ 			    (unsigned long long) address, pair ? "both pipes" : "one pipe", flush,
+-			    pair ? " CTL_DSC_FLUSH 0x3" : "", ctl[CTL_FLUSH / 4], ctl[CTL_START / 4]);
++			    pair ? " CTL_DSC_FLUSH 0x3" : "");
+ 		}
+ 	}
+ 	hakios_mmio_watch(NULL, 0);
+@@ -1940,7 +1999,7 @@ IOMobileFramebuffer::scanCalibrate(void)
+ 	bool counting = false;
+ 
+ 	if (!hakios_display_scan_start()) {
+-		printf("MiniIOMobileFramebuffer: panel scan: no readout counters on this board: frames written at once\n");
++		IOLog("MiniIOMobileFramebuffer: panel scan: no readout counters on this board: frames written at once\n");
+ 		return;
+ 	}
+ 	gPanel.lines = fPanelHeight;
+@@ -1963,7 +2022,7 @@ IOMobileFramebuffer::scanCalibrate(void)
+ 		IODelay(40);
+ 	}
+ 	if (start == 0) {
+-		printf("MiniIOMobileFramebuffer: panel scan: no readout seen in 100 ms: frames written at once\n");
++		IOLog("MiniIOMobileFramebuffer: panel scan: no readout seen in 100 ms: frames written at once\n");
+ 		return;
+ 	}
+ 	/* the beginning of a later readout, for the period */
+@@ -1980,7 +2039,7 @@ IOMobileFramebuffer::scanCalibrate(void)
+ 			/* (a command-mode panel's readout takes half a refresh or so; a video panel's is the refresh but its blanking) */
+ 			if (ns < NSEC_PER_SEC / 130 || ns > NSEC_PER_SEC / 45 ||
+ 			    gPanel.line_ticks * fPanelHeight >= (hakios_display_scan_video() ? period : period * 9 / 10)) {
+-				printf("MiniIOMobileFramebuffer: panel scan: implausible (%llu us a refresh, %llu us a readout): "
++				IOLog("MiniIOMobileFramebuffer: panel scan: implausible (%llu us a refresh, %llu us a readout): "
+ 				    "frames written at once\n", ns / 1000, micros(gPanel.line_ticks * fPanelHeight));
+ 				return;
+ 			}
+@@ -1988,14 +2047,14 @@ IOMobileFramebuffer::scanCalibrate(void)
+ 			gPanel.start = gPanel.ref_start = later;
+ 			gPanel.frame = gPanel.ref_frame = frame;
+ 			gPanel.ok = true;
+-			printf("MiniIOMobileFramebuffer: panel scan: a refresh every %llu us, read out in %llu us (%llu ns a line): "
++			IOLog("MiniIOMobileFramebuffer: panel scan: a refresh every %llu us, read out in %llu us (%llu ns a line): "
+ 			    "frames go to the panel between its readouts, the window server's refresh is the panel's\n", ns / 1000,
+ 			    micros(gPanel.line_ticks * fPanelHeight), micros(gPanel.line_ticks * 1000));
+ 			return;
+ 		}
+ 		IODelay(40);
+ 	}
+-	printf("MiniIOMobileFramebuffer: panel scan: no second readout in 100 ms: frames written at once\n");
++	IOLog("MiniIOMobileFramebuffer: panel scan: no second readout in 100 ms: frames written at once\n");
+ }
+ /*
+  * (backend soft) The light has changed: the frame in memory shown again, darkened as it now is, at
+@@ -2514,7 +2573,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 			if (unfinishedReports < 4) {
+ 				unfinishedReports++;
+ 				/* (printf, as the swap lines below: a serial console shows them) */
+-				printf("MiniIOMobileFramebuffer: swap %u: the GPU is not done with surface %u after %u ms; dropped, the "
++				IOLog("MiniIOMobileFramebuffer: swap %u: the GPU is not done with surface %u after %u ms; dropped, the "
+ 				    "frame on the panel stays\n", swapWord(swap, SWAP_ID), swapWord(swap, SWAP_SURFACE(layer)), SWAP_GPU_MS);
+ 			}
+ 			fStatWaiting += mach_absolute_time() - began;
+@@ -2623,7 +2682,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	fLastFrame = began;
+ 	report = fSwapsShown < 8;
+ 	if (report) {
+-		printf("MiniIOMobileFramebuffer: swap %u (#%u): surfaces %u %u %u %u, layers set 0x%x cleared 0x%x\n",
++		IOLog("MiniIOMobileFramebuffer: swap %u (#%u): surfaces %u %u %u %u, layers set 0x%x cleared 0x%x\n",
+ 		    swapWord(swap, SWAP_ID), fSwapsShown, swapWord(swap, SWAP_SURFACE(0)), swapWord(swap, SWAP_SURFACE(1)),
+ 		    swapWord(swap, SWAP_SURFACE(2)), swapWord(swap, SWAP_SURFACE(3)), set, swapWord(swap, SWAP_LAYERS_CLEARED));
+ 	}
+@@ -2633,7 +2692,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	unsigned flipTo = FLIP_NONE;
+ 	MiniIOSurface * scanned = NULL;
+ 	uint64_t scannedAt = 0;
+-	if (fFlipCount != 0 && fGraphics) {
++	if (fFlipCount != 0 && (fGraphics || gBars != 0)) {
+ 		flipSettle();
+ 		if (fFlipCount != 0) {
+ 			scanned = scanoutOf(swap, surfaces, &scannedAt);
+@@ -2647,6 +2706,22 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	fComposing = false;
+ 	if (scanned != NULL) {
+ 		layers = 1;
++	} else if (gBars != 0) {
++		for (uint32_t y = 0; y < fPanelHeight; y++) {
++			volatile uint64_t * row = (volatile uint64_t *) (fBase + (size_t) y * fRowBytes);
++
++			for (uint32_t x = 0; x < fPanelWidth / 2; x++) {
++				const uint32_t bar = (uint32_t) ((uint64_t) x * 4 / (fPanelWidth / 2));
++
++				row[x] = bar == 0 ? 0xffff0000ffff0000ULL :     /* (BGRA: red) */
++				    bar == 1 ? 0xff00ff00ff00ff00ULL :          /* (green) */
++				    bar == 2 ? 0xff0000ffff0000ffULL : 0xffffffffffffffffULL;  /* (blue, white) */
++			}
++		}
++		layers = 1;
++		fGraphics = true;
++		IOLog("MiniIOMobileFramebuffer: swap %u: fb_bars=1: four colour bars written into the framebuffer %p and flushed\n",
++		    swapWord(swap, SWAP_ID), fBase);
+ 	} else {
+ 	if (fBackBuffer == NULL) {
+ 		unsigned drawn = 0;
+@@ -2739,7 +2814,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 		memcpy(dst, swap + SWAP_DEST(layer), sizeof(dst));
+ 		s = surfaces[layer];
+ 		if (report) {
+-			printf("MiniIOMobileFramebuffer: swap %u layer %u: surface %u%s (%ux%u '%c%c%c%c') "
++			IOLog("MiniIOMobileFramebuffer: swap %u layer %u: surface %u%s (%ux%u '%c%c%c%c') "
+ 			    "from %d,%d %dx%d to %d,%d %dx%d, layers set 0x%x\n", swapWord(swap, SWAP_ID), layer, sid,
+ 			    s ? "" : " MISSING", s ? s->info.width : 0, s ? s->info.height : 0,
+ 			    s ? (int) (s->info.pixelFormat >> 24 & 0xff) : '?', s ? (int) (s->info.pixelFormat >> 16 & 0xff) : '?',
+@@ -2810,6 +2885,12 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	} else if (flipTo != FLIP_NONE) {
+ 		flipShow(flipTo);
+ 	}
++	if (report) {
++		IOLog("MiniIOMobileFramebuffer: swap %u: shown as %s (scanned %d, flipTo %u, graphics %d, flipCount %u, layers 0x%x)\n",
++		    swapWord(swap, SWAP_ID),
++		    scanned != NULL ? "the surface itself" : (flipTo != FLIP_NONE ? "the framebuffer" : "drawn in place"),
++		    scanned != NULL, flipTo, fGraphics ? 1 : 0, fFlipCount, layers);
++	}
+ 	if (fScanTarget != 0) {
+ 		uint64_t up = usToAbs(500), down = usToAbs(100), floor = usToAbs(1000), ceiling = usToAbs(8000);
+ 
+@@ -2844,7 +2925,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 		    fScanTarget != 0 ? micros(fScanTarget) : 0, fScanLate, micros(fScanLead));
+ 	}
+ 	if (layers != fLayersShown) {
+-		printf("MiniIOMobileFramebuffer: swap #%u: surfaces in layers 0x%x now (0x%x before): %u %u %u %u\n", fSwapsShown, layers,
++		IOLog("MiniIOMobileFramebuffer: swap #%u: surfaces in layers 0x%x now (0x%x before): %u %u %u %u\n", fSwapsShown, layers,
+ 		    fLayersShown, swapWord(swap, SWAP_SURFACE(0)), swapWord(swap, SWAP_SURFACE(1)), swapWord(swap, SWAP_SURFACE(2)),
+ 		    swapWord(swap, SWAP_SURFACE(3)));
+ 		fLayersShown = layers;
+@@ -3204,7 +3285,7 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
+ 		/* printf and not IOLog: both reach the kernel's log, which the loader brings back from the
+ 		 * phone, and only printf reaches a serial console -- QEMU's, where these lines are how one
+ 		 * sees whether the window server swaps at all */
+-		printf("MiniIOMobileFramebuffer: %s[%d] selector %u (scalars %u in [0x%llx 0x%llx 0x%llx 0x%llx], %u out; "
++		IOLog("MiniIOMobileFramebuffer: %s[%d] selector %u (scalars %u in [0x%llx 0x%llx 0x%llx 0x%llx], %u out; "
+ 		    "structure %u in, %u out)\n", procname, proc_selfpid(), selector, args->scalarInputCount,
+ 		    args->scalarInputCount > 0 ? in[0] : 0, args->scalarInputCount > 1 ? in[1] : 0,
+ 		    args->scalarInputCount > 2 ? in[2] : 0, args->scalarInputCount > 3 ? in[3] : 0, args->scalarOutputCount,

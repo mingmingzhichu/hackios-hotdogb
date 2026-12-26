@@ -31,22 +31,7 @@ modem_sm8150.patch
 display_sm8150.patch
 # Display: command-mode trigger (CTL_START + DSI trigger) and single-buffer fallback
 display_trigger.patch
-# Display diagnostics: swap geometry / layer alpha via IOLog (seen in the loader log)
-display_diag.patch
 # Display: flush both halves of the DSC panel (second pipe, mixers, DSC pair) per frame
 display_pair.patch
-# Display self-test: fb_bars=1 colour bars + 10x20 maps of the framebuffer and layer surfaces in the log
-display_scan.patch
-# Display state: dump ctl0/intf1/dsi0 registers at flipStart and 30 ms after the first start; fb_intf_flush/fb_start_twice knobs
-display_regs.patch
-# Display: flush interface 1 on its own CTL_FLUSH bit (bit 30, from SDE intf_tbl) + raw SSPP register dump
-# (fb_intf_bit=N overrides the bit index; fb_start_twice made a worse band, keep off)
-display_intf.patch
-# Display: full intf/DSC register lines + fb_tear knob (0 firmware tearcheck, 1 off, 2 SDE-style) + DSC encoder dump
-display_tear.patch
-# Display: CTL_FLUSH INTF group bit back to 31 (CTL_INTF_FLUSH 1<<intf), DSI framing/error regs dump, fb_tear=2/3 restart tearcheck
-display_tear2.patch
-# Display: fb_autorefresh knob (0 = clear INTF_TEAR_AUTOREFRESH_CONFIG 0x2b4 that the firmware left enabled)
-display_auto.patch
-# Display defaults: tearcheck SDE values and autorefresh off (fmt=fb_bars clean full screen on down57)
-display_defaults.patch
+# Display command mode: SDE tearcheck values + autorefresh off (fixes the garbled top); fb_bars self-test; swap lines via IOLog
+display_cmd_mode.patch
