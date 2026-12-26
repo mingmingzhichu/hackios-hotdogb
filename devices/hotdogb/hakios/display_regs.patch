@@ -1,5 +1,5 @@
 diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
-index 7d10fb5..2e54cf9 100644
+index 7d10fb5..ef8788a 100644
 --- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
 +++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
 @@ -192,6 +192,9 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
@@ -12,17 +12,8 @@ index 7d10fb5..2e54cf9 100644
  /*
   * Boot-arg fb_small=0: the drawers anywhere, as before. By default, on a phone with slower cores
   * (three Cortex-A55 beside four A78 on a Snapdragon 780G), the presenter and its helpers are bound to those, one
-@@ -1158,6 +1161,8 @@ IOMobileFramebuffer::flipStart(void)
- 		}
- 	}
- 	fIntfRegs = board->display.intf != 0 ? (volatile uint32_t *) mapPhysical(board->display.intf, 0x1000, kIOMapInhibitCache) : NULL;
-+	gRegsIntf = fIntfRegs;
-+	displayRegs("as the firmware left it", fCtlRegs);
- 	fFlipPhys[0] = vinfo.v_physaddr;
- 	fFlipVirt[0] = fBase;
- 	/*
-@@ -1435,6 +1440,44 @@ IOMobileFramebuffer::flipBack(void)
- 	return 0;
+@@ -1062,6 +1065,44 @@ mapPhysical(uint64_t phys, uint64_t length, IOOptionBits cache)
+ 	return map != NULL ? (void *) map->getVirtualAddress() : NULL;     /* (the map is kept: never released) */
  }
  
 +/* display_regs: the display controller's state (interface, control path, DSI controller) into the loader's log, before
@@ -63,9 +54,18 @@ index 7d10fb5..2e54cf9 100644
 +	}
 +}
 +
- /* the new address into the pipe and its flush: the pipe's bit and the interface's (a video interface takes the flush at
-  * its frame start: dpu_encoder_phys_vid flushes its interface with every frame, CTL_INTF_FLUSH first, then CTL_FLUSH) */
- static inline void
+ /*
+  * Flipping's buffers and registers (gFlip), once the panel's geometry is known. Off -- frames written into the one buffer
+  * as before -- unless the board names the pipe, the control path and the reservation, and the pipe is seen fetching the
+@@ -1158,6 +1199,8 @@ IOMobileFramebuffer::flipStart(void)
+ 		}
+ 	}
+ 	fIntfRegs = board->display.intf != 0 ? (volatile uint32_t *) mapPhysical(board->display.intf, 0x1000, kIOMapInhibitCache) : NULL;
++	gRegsIntf = fIntfRegs;
++	displayRegs("as the firmware left it", fCtlRegs);
+ 	fFlipPhys[0] = vinfo.v_physaddr;
+ 	fFlipVirt[0] = fBase;
+ 	/*
 @@ -1451,7 +1494,7 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
  		pipe2[SSPP_SRC0_ADDR / 4] = (uint32_t) address2;
  	}
