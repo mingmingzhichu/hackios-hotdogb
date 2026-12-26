@@ -1,0 +1,88 @@
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 5352723..78de5c9 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -194,6 +194,7 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
+ static TUNABLE(uint32_t, gBars, "fb_bars", 0);
+ /* display_regs experiments: the interface's flush bit mask (0: 1 << interface index), and a second start 20 ms later */
+ static TUNABLE(uint32_t, gIntfFlush, "fb_intf_flush", 0);
++static TUNABLE(uint32_t, gIntfBit, "fb_intf_bit", 0xffffffff);   /* (the bit 31 - index unless given) */
+ static TUNABLE(uint32_t, gStartTwice, "fb_start_twice", 0);
+ static TUNABLE(uint32_t, gKickGapMs, "fb_kick_gap_ms", 20);   /* (fb_start_twice: ms between the two kicks) */
+ /*
+@@ -298,7 +299,16 @@ extern "C" void hakios_cpufreq_hint(void);   /* board/adreno.c: "THE BUS HUNG" *
+ #define CTL_FLUSH_MASK_CTL      (1u << 17)              /* (the control block's own bit, set with a mixer) */
+ #define CTL_FLUSH_DSC           (1u << 22)              /* (DSC_IDX: CTL_DSC_FLUSH's bits) */
+ #define CTL_INTF_FLUSH          0x110
+-#define CTL_FLUSH_INTF          (1u << 31)              /* (dpu_hw_ctl.c: INTF_IDX, with CTL_INTF_FLUSH's bit for the interface) */
++/* (sde_hw_ctl.c: "List of INTF bits in CTL_FLUSH", intf_tbl = { SDE_NONE, 31, 30, 29, 28 }: INTF_0 flushes on bit 31,
++ * INTF_1 on bit 30, INTF_2 on 29, INTF_3 on 28.  The panel's interface is intf1 at 0xae6b800, so bit 31 before
++ * flushed intf0 and left intf1's own flush out) */
++static inline uint32_t
++ctlFlushIntf(uint32_t index)
++{
++	const uint32_t chosen = gIntfBit != 0xffffffffu ? gIntfBit : (index < 4 ? 31u - index : 31u);
++
++	return 1u << chosen;
++}
+ class IOMobileFramebuffer;
+ static IOMobileFramebuffer * gFlipping;         /* the one that flips, for hakios_display_quiesce() */
+ 
+@@ -1104,6 +1114,31 @@ displayRegs(const char * when, volatile uint32_t * ctl)
+ 	}
+ }
+ 
++/* the source pipes' registers (SRC_SIZE/XY/OUT/ADDR0..3/YSTRIDE/FORMAT/OP_MODE/FETCH_CONFIG, the REC1 set and
++ * MULTIRECT_OPMODE): a raw map, to see whether the firmware splits a pipe's rectangle (multirect) */
++static void
++pipeDump(const char * when, volatile uint32_t * r0, volatile uint32_t * r1)
++{
++	char line[360];
++	unsigned p, o, i;
++
++	for (p = 0; p < 2; p++) {
++		volatile uint32_t * r = p == 0 ? r0 : r1;
++
++		if (r == NULL) {
++			continue;
++		}
++		for (o = 0; o < 0x200; o += 0x40) {
++			size_t n = 0;
++
++			for (i = 0; i < 16; i++) {
++				n += (size_t) snprintf(line + n, sizeof(line) - n, " %x=%x", o + i * 4, r[(o + i * 4) / 4]);
++			}
++			IOLog("MiniIOMobileFramebuffer: pipe%u regs %s:%s\n", p, when, line);
++		}
++	}
++}
++
+ /*
+  * Flipping's buffers and registers (gFlip), once the panel's geometry is known. Off -- frames written into the one buffer
+  * as before -- unless the board names the pipe, the control path and the reservation, and the pipe is seen fetching the
+@@ -1453,7 +1488,7 @@ IOMobileFramebuffer::flipSettle(void)
+ 				fCtlRegs[CTL_DSC_FLUSH / 4] = 3u;
+ 			}
+ 			fCtlRegs[CTL_INTF_FLUSH / 4] = 1u << fIntfIndex;
+-			fCtlRegs[CTL_FLUSH / 4] = (1u << fFlipBit) | CTL_FLUSH_INTF |
++			fCtlRegs[CTL_FLUSH / 4] = (1u << fFlipBit) | ctlFlushIntf(fIntfIndex) |
+ 			    (fPipe2Regs != NULL ? ((1u << fFlipBit2) | CTL_FLUSH_LM0 | (CTL_FLUSH_LM0 << 1) | CTL_FLUSH_MASK_CTL | CTL_FLUSH_DSC) : 0);
+ 			fCtlRegs[CTL_START / 4] = 1;
+ 			fBase = fFlipVirt[0];
+@@ -1496,7 +1531,7 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
+ 	}
+ 	hakios_mmio_watch("ctl0 CTL_INTF_FLUSH", ctlPhys + CTL_INTF_FLUSH);
+ 	ctl[CTL_INTF_FLUSH / 4] = gIntfFlush != 0 ? gIntfFlush : 1u << intf;
+-	flush = (1u << bit) | CTL_FLUSH_INTF;
++	flush = (1u << bit) | ctlFlushIntf(intf);
+ 	if (pair) {
+ 		/* (a 1080-wide DSC panel in two 540-wide halves, each with its own pipe, mixer and DSC encoder (SM8150's DPU 5):
+ 		 * both pipes fetch the new frame, both mixers and the DSC pair latch it, and the interface takes it -- without
+@@ -1524,6 +1559,7 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
+ 		if (pair && said == 1) {
+ 			delay_for_interval(30000, NSEC_PER_USEC);
+ 			displayRegs("30 ms after the first start", ctl);
++			pipeDump("30 ms after the first start", pipe, pipe2);
+ 		}
+ 		if (pair && said == 1 && gStartTwice != 0) {
+ 			const uint32_t gap = gKickGapMs != 0 ? gKickGapMs : 20;

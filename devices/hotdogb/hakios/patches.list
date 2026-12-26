@@ -39,3 +39,6 @@ display_pair.patch
 display_scan.patch
 # Display state: dump ctl0/intf1/dsi0 registers at flipStart and 30 ms after the first start; fb_intf_flush/fb_start_twice knobs
 display_regs.patch
+# Display: flush interface 1 on its own CTL_FLUSH bit (bit 30, from SDE intf_tbl) + raw SSPP register dump
+# (fb_intf_bit=N overrides the bit index; fb_start_twice made a worse band, keep off)
+display_intf.patch
