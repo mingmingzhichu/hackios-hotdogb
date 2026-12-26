@@ -1,0 +1,80 @@
+--- a/drivers/board/adreno.c
++++ b/drivers/board/adreno.c
+@@ -4640,6 +4640,9 @@
+  */
+ static bool scan_ready, scan_video;
+ 
++/* Which interface in the display page the readout counters follow (scan_start() probes: intf_at by default). */
++static uint32_t scan_intf_at;
++
+ /*
+  * A video panel (redwood's, display_probe() there: intf1's timing engine on, 476 clocks a line, 2432 lines a refresh at
+  * 119.93 Hz, the picture's rows on lines 12 to 2411) is read out without pause: the line counter goes 0 to 2431 and
+@@ -4690,14 +4693,51 @@
+ 	disp_intf = (struct block){ "intf1", display->intf_page, 0x1000 };
+ 	need(&disp_intf);
+ 	scan_ready = disp_intf.base != 0;
++	scan_intf_at = display->intf_at;
+ 	if (scan_ready) {
+-		uint32_t counts = rd(disp_intf.base + INTF_FRAME_LINE_COUNT_EN);
+-
+-		if ((counts & 3) != 3) {
+-			wr(disp_intf.base + INTF_FRAME_LINE_COUNT_EN, counts | 3);
++		/*
++		 * Renoir's panel, of the same SoC, ticks intf1's frame counter at every of its readouts, and the
++		 * display driver follows them for where the panel is. Hotdogb's intf1 counted nothing in 100 ms, so
++		 * its tearing-effect edges may arrive on the interface next door: turn both counters on, read each a
++		 * few times, and follow the one that counts. None counting leaves the interface the board named,
++		 * and frames written at once as before.
++		 */
++		uint32_t at[2] = { display->intf_at, display->intf_at == 0x800 ? 0x000 : 0x800 };
++		uint32_t first[2] = { 0, 0 };
++		bool seen[2] = { false, false }, counting = false;
++
++		for (unsigned i = 0; i < 2; i++) {
++			uint32_t counts = rd(disp_intf.base + at[i] + 0x0a8);
++
++			if ((counts & 3) != 3) {
++				wr(disp_intf.base + at[i] + 0x0a8, counts | 3);
++			}
++		}
++		for (unsigned reads = 0; reads < 6 && !counting; reads++) {
++			for (unsigned i = 0; i < 2 && !counting; i++) {
++				uint32_t frame = rd(disp_intf.base + at[i] + 0x0ac);
++
++				if (!seen[i]) {
++					first[i] = frame;
++					seen[i] = true;
++				} else if (frame != first[i]) {
++					counting = true;
++					scan_intf_at = at[i];
++					printf("adreno: the panel's readouts count on the interface at %#x (frame counter %u)\n",
++					    display->intf_page + at[i], frame);
++				}
++			}
++			if (!counting) {
++				sleep_us(25);
++			}
++		}
++		if (!counting) {
++			printf("adreno: NO INTERFACE'S FRAME COUNTER COUNTS (read at %#x and %#x): the panel gives no readout\n",
++			    display->intf_page + at[0], display->intf_page + at[1]);
++			scan_intf_at = display->intf_at;
+ 		}
+ 	}
+-	scan_video = scan_ready && rd(disp_intf.base + INTF_TIMING_ENGINE_EN) != 0;   /* (its own timing: a video panel) */
++	scan_video = scan_ready && rd(disp_intf.base + scan_intf_at + 0x000) != 0;   /* (its own timing: a video panel) */
+ 	return scan_ready;
+ }
+ 
+@@ -4712,8 +4752,8 @@
+ 		scan_ready = false;             /* somebody took the registers' clock: never read them again */
+ 		return false;
+ 	}
+-	*line = rd(disp_intf.base + INTF_LINE_COUNT);
+-	*frame = rd(disp_intf.base + INTF_FRAME_COUNT);
++	*line = rd(disp_intf.base + scan_intf_at + 0x0b0);
++	*frame = rd(disp_intf.base + scan_intf_at + 0x0ac);
+ 	return true;
+ }
+ 

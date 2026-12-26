@@ -1,0 +1,38 @@
+--- a/kernel/lx/ath10k-port/src/lx_wpa.c
++++ b/kernel/lx/ath10k-port/src/lx_wpa.c
+@@ -529,8 +529,14 @@
+ 		*why = "its signature is not right (a wrong passphrase gives this)";
+ 		return (LX_WPA_BAD);
+ 	}
+-	if (wpa->replay_known && memcmp(message + AT_REPLAY, wpa->replay, 8) <= 0) {
+-		*why = "its counter is not beyond the last one's (a message played again)";
++	/*
++	 * An access point that misses our answer sends its message again, byte for byte (the same counter), and
++	 * waits for ours once more: a message 3 sent again is answered with a message 4 again, or its 4-way
++	 * handshake times out and it shows us the door with reason 15. Only a counter strictly behind the last
++	 * one's is a replay to refuse; the equal one is the same message, answered again by what follows.
++	 */
++	if (wpa->replay_known && memcmp(message + AT_REPLAY, wpa->replay, 8) < 0) {
++		*why = "its counter is behind the last one's (a message played again)";
+ 		return (LX_WPA_BAD);
+ 	}
+ 	if ((info & INFO_PAIRWISE) && memcmp(message + AT_NONCE, wpa->peer_nonce, 32) != 0) {
+--- a/kernel/lx/ath10k-port/src/lx_80211.c
++++ b/kernel/lx/ath10k-port/src/lx_80211.c
+@@ -808,7 +808,7 @@
+ 		reply[13] = 0x8e;
+ 		ethernet_send(radio, reply, 14 + reply_length);
+ 	}
+-	printf("lx: the handshake: a message of %u bytes from the access point: %s%s\n", length - 14, said == LX_WPA_ANSWER ?
++	lx_tell("lx: the handshake: a message of %u bytes from the access point: %s%s\n", length - 14, said == LX_WPA_ANSWER ?
+ 	    "its first; answered with ours (message 2)" : said == LX_WPA_KEYS ? "its second, SIGNED WITH THE KEY WE HAVE TOO, and "
+ 	    "with the group's key; answered (message 4)" : said == LX_WPA_GROUP ? "a new key for the group; answered" :
+ 	    said == LX_WPA_BAD ? "NOT GOOD: " : "not one to answer", why);
+@@ -907,6 +907,7 @@
+ 			lx_os_net_link(0);
+ 			lx_os_station_lost(ECONNRESET);
+ 		}
++		lx_station_say();	/* what had gone out and come in before the door: were our answers of the handshake sent? */
+ 	}
+ 	if (answer != ANSWER_NONE) {
+ 		lx_os_lock();

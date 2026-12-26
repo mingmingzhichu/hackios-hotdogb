@@ -7,6 +7,8 @@
 wcn3990/wcn3990-wifi.patch
 # WiFi join: Darwin 26/27 marks a personal network's passphrase with auth 0x1 (iOS 16.7's enterprise bit); a keyed join is tried as WPA2
 wcn3990/apple80211-keyed-join.patch
+# Wi-Fi 4-way: an access point that misses our answer sends its message again (the same counter): answer a message 4 again (reason 15 was its giving up)
+wcn3990/wifi-m3-replay.patch
 # Synaptics S3706 RMI4 touch (new file touch/synaptics.c copied first)
 touch/touch-synaptics.patch
 # Adreno 640 GPU bring-up on SM8150: GCC/GPUCC/GMU/SMMU, firmware names, 1 MB GMEM
@@ -47,5 +49,7 @@ display_trigger.patch
 display_pair.patch
 # Display command mode: SDE tearcheck values + autorefresh off (fixes the garbled top); fb_bars self-test; swap lines via IOLog
 display_cmd_mode.patch
+# Display scan: follow the interface whose frame counter counts (hotdogb read intf1, whose counter never ticks; renoir counts on intf1) to pace frames by the panel
+display-intf-probe.patch
 # Battery: per-board gauge model from board.dts battery { } (cell resistance, how far the gauge may differ): hotdogb cell and gauge
 battery_model.patch
