@@ -31,13 +31,14 @@
 	// The battery's gauge model (board/battery.c, board/battery_core.h): OnePlus 7T's cell reads 3.73 V
 	// at 0.44 A out (39%) and 3.41 V at 1.82 A out (38%) -- an open-circuit voltage near 3.81-3.83 V
 	// at that charge, so ~225 mOhm of cell and path resistance, not the built-in 80 mOhm of the cell the
-	// table was written for. The firmware's gauge itself (QcomChargerDxeLA's state of charge) counts
-	// down with the drain (39, 38, 37% over this run's 1.8 A load), so it is believed outright: the
-	// voltage estimate (with that resistance) only stands in when the loader marks the SOC as its own
-	// estimate. agree-tenths 1000 = never disagree with a gauge that is not marked estimated.
+	// table was written for. The firmware's gauge counts down with the drain, but its absolute figure
+	// drifts between boots (39% at 3.94 V open circuit, where the table says 60%; the gauge had only
+	// moved from 19% to 39% after a charge), so trust it only within 15 points of the voltage estimate
+	// (the built-in default): agree-tenths 1000 believed the gauge outright and showed 39% for a cell at
+	// 3.94 V. The voltage estimate takes over whenever the two disagree by more than 15 points.
 	battery {
 		r-mohm = <225>;
-		agree-tenths = <1000>;
+		agree-tenths = <150>;
 	};
 
 	// Frames shown by address (MiniIOMobileFramebuffer's flipping): the firmware's framebuffer reservation,
