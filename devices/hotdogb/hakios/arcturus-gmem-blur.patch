@@ -1,0 +1,20 @@
+--- a/graphics/arcturus/src/render.cpp
++++ b/graphics/arcturus/src/render.cpp
+@@ -3808,7 +3808,7 @@
+                                      !(gmemOff_ & kGmemAlwaysDual);
+             const uint32_t effMin = largeTarget
+                                         ? (plan.tiles() <= 16 ? std::min(gmemMinDraws_, 10u)
+-                                                              : plan.tiles() <= 38 ? std::min(gmemMinDraws_, 12u) : gmemMinDraws_)
++                                                              : plan.tiles() <= 38 ? std::min(gmemMinDraws_, 9u) : gmemMinDraws_)
+                                         : gmemMinDraws_;
+             const uint32_t peak = queue_.peakDraws(kind, ordinal), last = queue_.lastDraws(kind, ordinal);
+             // (and by what the GPU took for its like, either way: CommandQueue::likeVerdict; keyed by draw-count tier
+@@ -4449,7 +4449,7 @@
+     const uint32_t effMinClose = (open_->pass.color0 != nullptr && open_->pass.color0->width() >= 512 &&
+                                   open_->pass.color0->height() >= 512 && !(gmemOff_ & kGmemAlwaysDual))
+                                      ? (open_->plan.tiles() <= 16 ? std::min(gmemMinDraws_, 10u)
+-                                                                   : open_->plan.tiles() <= 38 ? std::min(gmemMinDraws_, 12u) : gmemMinDraws_)
++                                                                   : open_->plan.tiles() <= 38 ? std::min(gmemMinDraws_, 9u) : gmemMinDraws_)
+                                      : gmemMinDraws_;
+     if (open_->dual) {
+         // recorded both ways: tiles for a pass of enough draws (gmemWeight), else the sysmem words, head and all

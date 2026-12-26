@@ -1,8 +1,6 @@
-diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
-index 278a17a..36929fa 100644
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
-@@ -2052,6 +2052,18 @@ HM_REFUSES_OUT_LOUD
+@@ -2052,6 +2052,18 @@
  - (arcturus_engine_kernel *)hakiosKernel;
  @end
  
@@ -21,7 +19,7 @@ index 278a17a..36929fa 100644
  /* A render pipeline state: a vertex and a fragment function compiled and linked by arcturus-engine for one colour
   * attachment (arcturus_engine_program), under Metal's own base class. The ivar names are prefixed so that none shadows the
   * base's _device and _label, which its designated initialiser fills from the descriptor. */
-@@ -2074,6 +2086,9 @@ HM_REFUSES_OUT_LOUD
+@@ -2074,6 +2086,9 @@
  		uint8_t len;
  	} _specFast[32];
  	uint8_t _specFastNext;
@@ -31,7 +29,7 @@ index 278a17a..36929fa 100644
  	pthread_mutex_t _specLock;
  	/* which of those bytes choose the path (arcturus_engine_function_control_bytes, once: 1 each), when known; the rest --
  	 * colours, opacities, sizes, which change every frame of an animation -- are read by the specialised program as by
-@@ -10194,6 +10209,7 @@ HM_REFUSES_OUT_LOUD
+@@ -10194,6 +10209,7 @@
  	for (id v in [_specialised objectEnumerator]) {
  		if ([v isKindOfClass:[NSValue class]]) arcturus_engine_program_free((arcturus_engine_program *)[v pointerValue]);
  	}
@@ -39,7 +37,12 @@ index 278a17a..36929fa 100644
  	[_specialised release];
  	[_fsAir release];
  	if (_program != NULL) {
-@@ -10299,6 +10315,42 @@ hm_spec_words(void)
+@@ -10295,10 +10311,46 @@
+  * change as the map moves, and with 64 at most and each new one drawn first by the uber shader, the pass that draws it
+  * took 25-27 ms of the GPU in frame after frame once the 64 were spent (tour drw1, 25.11: exactly 64 of them in half a
+  * minute of Maps). */
+-#define HM_SPEC_QUEUES 3
++#define HM_SPEC_QUEUES 4
  #define HM_SPEC_MAX 1024
  #define HM_SPEC_SYNC_AFTER 8
  #define HM_SPEC_SYNC_US 1200
@@ -67,7 +70,7 @@ index 278a17a..36929fa 100644
 +hm_spec_pending_max(void)
 +{
 +	static int at = -1;
-+	static unsigned most = 8;
++	static unsigned most = 12;
 +	char val[32] = {0};
 +
 +	if (at < 0) {
@@ -82,7 +85,7 @@ index 278a17a..36929fa 100644
  /*
   * The bytes of an uber shader's buffer that choose its path (arcturus_engine_function_control_bytes), by its module, its
   * constants, the binding, the length and the compiler: one answer for every pipeline of that shader in the process, and
-@@ -10657,12 +10709,55 @@ hm_prewarm_start(void)
+@@ -10657,12 +10709,55 @@
  				memcpy(_specFast[slot].bytes, chosen, _specLength);
  			}
  		} else if (have == nil && [_specialised count] < HM_SPEC_MAX) {
@@ -144,7 +147,7 @@ index 278a17a..36929fa 100644
  		} else if (have == nil) {
  			capped = YES;
  		}
-@@ -10698,6 +10793,7 @@ hm_prewarm_start(void)
+@@ -10698,6 +10793,7 @@
  			_specCompiled++;
  			_specCompileNs += ns;
  		}
@@ -152,7 +155,7 @@ index 278a17a..36929fa 100644
  		/* (a refusal leaves its NSNull: that content is drawn by the pipeline's own program from now on) */
  		pthread_mutex_unlock(&_specLock);
  		if (p == NULL) {
-@@ -10725,6 +10821,7 @@ hm_prewarm_start(void)
+@@ -10725,6 +10821,7 @@
  				_specFast[slot].len = (uint8_t)_specLength;
  				memcpy(_specFast[slot].bytes, chosen, _specLength);
  			}
@@ -160,7 +163,7 @@ index 278a17a..36929fa 100644
  			pthread_mutex_unlock(&_specLock);
  			[self hakiosSpecSaid:0];
  			return p;
-@@ -10799,6 +10896,7 @@ hm_prewarm_start(void)
+@@ -10799,6 +10896,7 @@
  				_specCompiled++;
  				_specCompileNs += ns;
  			}

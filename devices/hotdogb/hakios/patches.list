@@ -31,6 +31,8 @@ arcturus-a640.patch
 arcturus-spec-defer.patch
 # Arcturus Engine: a tile's framebuffer fetch names its GMEM bin at the GPU address (GMEM_BASE 0x100000 on the A640)
 arcturus-gmem-base.patch
+# Arcturus Engine: a big target’s bar for tiles is 9 draws (the 9-draw blur passes of 32 tiles went to sysmem)
+arcturus-gmem-blur.patch
 # Arcturus Engine: metal_fs64=1 compiles fragment stages for waves of 64 (A/B toggle, off by default)
 arcturus-fs64.patch
 # Window server: CA_HEARTBEAT_RATE from the panel's refresh (90 Hz) so CoreAnimation tells apps more than 60 (upstream #40)
