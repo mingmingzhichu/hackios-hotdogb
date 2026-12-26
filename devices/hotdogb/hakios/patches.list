@@ -11,6 +11,8 @@ wcn3990/apple80211-keyed-join.patch
 wcn3990/wifi-m3-replay.patch
 # Wi-Fi keys: say every install (pair, peer, index, result) and count the frames sent keyed or clear, to see why the access point reads nothing after the handshake
 wcn3990/wifi-key-diagnose.patch
+# Wi-Fi data path: make every Ethernet frame into an 802.11 data frame ourselves (native wifi, as ath10k's mac80211 does), protected bit set with a key on: the firmware never ciphered the hardware-encapsulated ones, so the access point read nothing after the handshake
+wcn3990/wifi-native-wifi.patch
 # Synaptics S3706 RMI4 touch (new file touch/synaptics.c copied first)
 touch/touch-synaptics.patch
 # Adreno 640 GPU bring-up on SM8150: GCC/GPUCC/GMU/SMMU, firmware names, 1 MB GMEM

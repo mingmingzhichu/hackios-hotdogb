@@ -1,0 +1,77 @@
+--- a/kernel/lx/ath10k-port/src/lx_80211.c
++++ b/kernel/lx/ath10k-port/src/lx_80211.c
+@@ -132,6 +132,7 @@
+ 	int8_t signal;				/* dBm, of the last beacon of the network joined */
+ 	int last_error;
+ 	unsigned sent, sent_keyed, sent_clear, sent_lost, received, received_group, eapol, rekeys;
++	unsigned wifi_seq;			/* the next frame's sequence number field (0x1000 on, 0x10 a frame) */
+ 	unsigned long long joined_at;		/* nanoseconds */
+ };
+ 
+@@ -734,20 +735,53 @@
+ 	return (frame + 24);
+ }
+ 
+-/* An Ethernet frame, through the driver's data path: the firmware makes 802.11 of it, and ciphers it once there is a key. */
++/*
++ * An Ethernet frame, through the driver's data path. The vdev's encap on the firmware is NATIVE
++ * WIFI (ath10k's frame mode is that by default; the driver sends no other), so the frame is made
++ * into 802.11 here, the way ath10k's mac80211 does for it: a data frame for the distribution
++ * system, its three addresses, an LLC/SNAP header carrying the type, and the sequence number ours
++ * to place (ath10k_tx_h_seq_no). The protected bit is set on everything but the handshake's
++ * messages: that bit is the signal the firmware takes to cipher the frame with the peer's key, and
++ * a frame sent without it goes out in the clear -- which the access point then refuses to read.
++ * (The frames were sent as Ethernet with the driver's hardware-encapsulation flag before, and the
++ * firmware never ciphered one: the handshake's messages passed, everything after them did not.)
++ */
+ static bool
+ ethernet_send(struct lx_radio *radio, const uint8_t *frame, unsigned length)
+ {
+ 	struct sk_buff *skb;
+-	uint8_t *bytes;
++	uint8_t *bytes, *snap;
+ 
+-	if (radio->vif == NULL || radio->sta == NULL || (skb = frame_new(radio, length, &bytes)) == NULL) {
++	if (radio->vif == NULL || radio->sta == NULL || length < 14 ||
++	    (skb = frame_new(radio, length, &bytes)) == NULL) {
+ 		radio->sent_lost++;
+ 		return (false);
+ 	}
+ 	memcpy(bytes, frame, length);
+-	IEEE80211_SKB_CB(skb)->flags |= IEEE80211_TX_CTL_HW_80211_ENCAP;
+-	IEEE80211_SKB_CB(skb)->control.hw_key = radio->pairwise_key;
++	/* 24 + 8 - 14: the 802.11 header and the eight of LLC/SNAP take the ethernet header's place,
++	 * eighteen bytes longer, so the payload stays where it is, and everything before it is
++	 * written into the room the frame was given in front of itself. */
++	bytes = skb_push(skb, 18);
++	bzero(bytes, 24);
++	bytes[0] = 0x08;			/* a data frame */
++	bytes[1] = 0x01;			/* to the distribution system */
++	memcpy(bytes + 4, radio->target.address, ETH_ALEN);	/* addr1: the access point */
++	memcpy(bytes + 10, radio->vif->addr, ETH_ALEN);		/* addr2: us */
++	memcpy(bytes + 16, frame, ETH_ALEN);			/* addr3: where it is going */
++	if (radio->wifi_seq == 0) {
++		radio->wifi_seq = 0x1000;		/* (ath10k begins its sequence numbers there too) */
++	}
++	bytes[22] = (uint8_t)radio->wifi_seq;			/* the sequence number, ours to place: */
++	bytes[23] = (uint8_t)(radio->wifi_seq >> 8);		/* 0x1000 on, another 0x10 every frame */
++	radio->wifi_seq = radio->wifi_seq + 0x10 < 0x10000 ? radio->wifi_seq + 0x10 : 0x1000;
++	snap = bytes + 24;					/* the LLC/SNAP header, in the place of the */
++	snap[0] = 0xaa; snap[1] = 0xaa; snap[2] = 0x03;		/* ethernet kind: RFC 1042's OUI and the type */
++	snap[3] = 0; snap[4] = 0; snap[5] = 0;
++	snap[6] = frame[12]; snap[7] = frame[13];
++	if (radio->pairwise_key != NULL && (frame[12] != 0x88 || frame[13] != 0x8e)) {
++		bytes[1] |= 0x40;		/* protected: the firmware ciphers it with the peer's key */
++		IEEE80211_SKB_CB(skb)->control.hw_key = radio->pairwise_key;
++	}
+ 	radio->sent++;
+ 	if (IEEE80211_SKB_CB(skb)->control.hw_key != NULL) {
+ 		radio->sent_keyed++;		/* the firmware is to cipher it with the pairwise key */
+@@ -1977,6 +2011,7 @@
+ 	}
+ 	radio->reached = IEEE80211_STA_AUTHORIZED;
+ 	radio->sent = radio->sent_lost = radio->received = radio->received_group = radio->rekeys = 0;
++	radio->wifi_seq = 0x1000;		/* (ath10k begins its sequence numbers there too) */
+ 	radio->joined_at = lx_os_nanoseconds();
+ 	radio->signal = target->signal;
+ 	radio->joined = true;
