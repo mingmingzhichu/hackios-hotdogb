@@ -42,3 +42,5 @@ display_regs.patch
 # Display: flush interface 1 on its own CTL_FLUSH bit (bit 30, from SDE intf_tbl) + raw SSPP register dump
 # (fb_intf_bit=N overrides the bit index; fb_start_twice made a worse band, keep off)
 display_intf.patch
+# Display: full intf/DSC register lines + fb_tear knob (0 firmware tearcheck, 1 off, 2 SDE-style) + DSC encoder dump
+display_tear.patch
