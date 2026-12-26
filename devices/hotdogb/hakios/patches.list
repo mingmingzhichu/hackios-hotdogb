@@ -27,6 +27,8 @@ arcturus-a6xx-fui.patch
 arcturus-macos-arch.patch
 # Arcturus Engine: Adreno 640 chip tables (SM8150, chip 0x06040001)
 arcturus-a640.patch
+# Arcturus Engine: only specialise a shader content seen twice over 40 ms, at most 8 queued (metal_spec_defer/metal_spec_pending)
+arcturus-spec-defer.patch
 # Arcturus Engine: a tile's framebuffer fetch names its GMEM bin at the GPU address (GMEM_BASE 0x100000 on the A640)
 arcturus-gmem-base.patch
 # Modem / SIM: SM8150 MPSS bring-up over APCS + QMI UIM/NAS probe

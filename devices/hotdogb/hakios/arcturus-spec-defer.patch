@@ -1,0 +1,170 @@
+diff --git a/graphics/arcturus/runtime/ArcturusEngineCA.m b/graphics/arcturus/runtime/ArcturusEngineCA.m
+index 278a17a..36929fa 100644
+--- a/graphics/arcturus/runtime/ArcturusEngineCA.m
++++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
+@@ -2052,6 +2052,18 @@ HM_REFUSES_OUT_LOUD
+ - (arcturus_engine_kernel *)hakiosKernel;
+ @end
+ 
++/* A constant-buffer content seen recently on an uber shader, not yet compiled: a content CoreAnimation draws once (an
++ * animation frame's flags, an opacifier gone next frame) must not take a compile queue away from the glass's standing
++ * ones; it is compiled from its second look at least HM_SPEC_DEFER_MS after the first, and at most HM_SPEC_PENDING
++ * contents wait for a queue at a time. */
++struct hm_spec_seen {
++	uint64_t hash;
++	double first;
++	uint16_t hits;
++	uint8_t len, used;
++	uint8_t bytes[64];
++};
++
+ /* A render pipeline state: a vertex and a fragment function compiled and linked by arcturus-engine for one colour
+  * attachment (arcturus_engine_program), under Metal's own base class. The ivar names are prefixed so that none shadows the
+  * base's _device and _label, which its designated initialiser fills from the descriptor. */
+@@ -2074,6 +2086,9 @@ HM_REFUSES_OUT_LOUD
+ 		uint8_t len;
+ 	} _specFast[32];
+ 	uint8_t _specFastNext;
++	struct hm_spec_seen *_specSeen;   /* HM_SPEC_SEEN recent contents, made on first use (only uber shader pipelines have one) */
++	uint8_t _specSeenNext;
++	unsigned _specPending;            /* contents marked NSNull, waiting for or in a compile queue */
+ 	pthread_mutex_t _specLock;
+ 	/* which of those bytes choose the path (arcturus_engine_function_control_bytes, once: 1 each), when known; the rest --
+ 	 * colours, opacities, sizes, which change every frame of an animation -- are read by the specialised program as by
+@@ -10194,6 +10209,7 @@ HM_REFUSES_OUT_LOUD
+ 	for (id v in [_specialised objectEnumerator]) {
+ 		if ([v isKindOfClass:[NSValue class]]) arcturus_engine_program_free((arcturus_engine_program *)[v pointerValue]);
+ 	}
++	free(_specSeen);
+ 	[_specialised release];
+ 	[_fsAir release];
+ 	if (_program != NULL) {
+@@ -10299,6 +10315,42 @@ hm_spec_words(void)
+ #define HM_SPEC_MAX 1024
+ #define HM_SPEC_SYNC_AFTER 8
+ #define HM_SPEC_SYNC_US 1200
++/* (metal_spec_defer=MS: 0 compiles a content on its first draw, as before; metal_spec_pending=N: 0 no bound) */
++#define HM_SPEC_SEEN 32
++
++static unsigned
++hm_spec_defer_ms(void)
++{
++	static int at = -1;
++	static unsigned ms = 40;
++	char val[32] = {0};
++
++	if (at < 0) {
++		if (hm_boot_arg_value("metal_spec_defer=", val, sizeof(val))) {
++			const int n = atoi(val);
++			if (n >= 0) ms = (unsigned)n;
++		}
++		at = 1;
++	}
++	return ms;
++}
++
++static unsigned
++hm_spec_pending_max(void)
++{
++	static int at = -1;
++	static unsigned most = 8;
++	char val[32] = {0};
++
++	if (at < 0) {
++		if (hm_boot_arg_value("metal_spec_pending=", val, sizeof(val))) {
++			const int n = atoi(val);
++			if (n >= 0) most = (unsigned)n;
++		}
++		at = 1;
++	}
++	return most;
++}
+ /*
+  * The bytes of an uber shader's buffer that choose its path (arcturus_engine_function_control_bytes), by its module, its
+  * constants, the binding, the length and the compiler: one answer for every pipeline of that shader in the process, and
+@@ -10657,12 +10709,55 @@ hm_prewarm_start(void)
+ 				memcpy(_specFast[slot].bytes, chosen, _specLength);
+ 			}
+ 		} else if (have == nil && [_specialised count] < HM_SPEC_MAX) {
+-			[_specialised setObject:[NSNull null] forKey:key];
+-			start = YES;
+-			unsigned fast = 0;
+-			for (unsigned i = 0; i < 8; i++) fast += _specRecentNs[i] != 0 && _specRecentNs[i] <= (uint32_t)HM_SPEC_SYNC_US * 1000;
+-			/* (most of the last 8: the first of a module is its translation, 0.15-1 s, and a few miss the stage cache) */
+-			cheap = _specCompiled >= HM_SPEC_SYNC_AFTER && fast >= 6;
++			/*
++			 * A content is compiled once it has shown it lasts: seen at least twice, metal_spec_defer milliseconds apart, with
++			 * a free compile slot (metal_spec_pending at most). CoreAnimation's uber shader takes a content for each set of
++			 * flags it draws -- many of them for one transition and gone -- and compiling each on sight kept all
++			 * HM_SPEC_QUEUES queues busy with contents no later frame drew, while the contents that lasted waited
++			 * behind them and drew with the 15 000-word uber shader (fps: the "program compiling" draws).
++			 */
++			BOOL ready = YES;
++			const unsigned deferMs = hm_spec_defer_ms();
++			const unsigned pendingMax = hm_spec_pending_max();
++			if (deferMs != 0) {
++				const double now = hm_now();
++
++				if (_specSeen == NULL) _specSeen = (struct hm_spec_seen *)calloc(HM_SPEC_SEEN, sizeof(*_specSeen));
++				if (_specLength <= 64 && _specSeen != NULL) {
++					unsigned at = HM_SPEC_SEEN;
++
++					for (unsigned i = 0; i < HM_SPEC_SEEN; i++) {
++						if (_specSeen[i].used && _specSeen[i].hash == fastHash && _specSeen[i].len == _specLength &&
++						    memcmp(_specSeen[i].bytes, chosen, _specLength) == 0) {
++							at = i;
++							break;
++						}
++					}
++					ready = NO;
++					if (at == HM_SPEC_SEEN) {
++						at = _specSeenNext++ & (HM_SPEC_SEEN - 1);
++						_specSeen[at].hash = fastHash;
++						_specSeen[at].first = now;
++						_specSeen[at].hits = 1;
++						_specSeen[at].len = (uint8_t)_specLength;
++						_specSeen[at].used = 1;
++						memcpy(_specSeen[at].bytes, chosen, _specLength);
++					} else {
++						if (_specSeen[at].hits < 0xffff) _specSeen[at].hits++;
++						if (_specSeen[at].hits >= 2 && now - _specSeen[at].first >= (double)deferMs / 1000.0) ready = YES;
++					}
++				}
++			}
++			if (pendingMax != 0 && _specPending >= pendingMax) ready = NO;
++			if (ready) {
++				[_specialised setObject:[NSNull null] forKey:key];
++				_specPending++;
++				start = YES;
++				unsigned fast = 0;
++				for (unsigned i = 0; i < 8; i++) fast += _specRecentNs[i] != 0 && _specRecentNs[i] <= (uint32_t)HM_SPEC_SYNC_US * 1000;
++				/* (most of the last 8: the first of a module is its translation, 0.15-1 s, and a few miss the stage cache) */
++				cheap = _specCompiled >= HM_SPEC_SYNC_AFTER && fast >= 6;
++			}
+ 		} else if (have == nil) {
+ 			capped = YES;
+ 		}
+@@ -10698,6 +10793,7 @@ hm_prewarm_start(void)
+ 			_specCompiled++;
+ 			_specCompileNs += ns;
+ 		}
++		if (_specPending != 0) _specPending--;
+ 		/* (a refusal leaves its NSNull: that content is drawn by the pipeline's own program from now on) */
+ 		pthread_mutex_unlock(&_specLock);
+ 		if (p == NULL) {
+@@ -10725,6 +10821,7 @@ hm_prewarm_start(void)
+ 				_specFast[slot].len = (uint8_t)_specLength;
+ 				memcpy(_specFast[slot].bytes, chosen, _specLength);
+ 			}
++			if (_specPending != 0) _specPending--;
+ 			pthread_mutex_unlock(&_specLock);
+ 			[self hakiosSpecSaid:0];
+ 			return p;
+@@ -10799,6 +10896,7 @@ hm_prewarm_start(void)
+ 				_specCompiled++;
+ 				_specCompileNs += ns;
+ 			}
++			if (_specPending != 0) _specPending--;
+ 			pthread_mutex_unlock(&_specLock);
+ 			[self release];
+ 		});
