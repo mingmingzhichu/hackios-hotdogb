@@ -1,0 +1,63 @@
+--- a/kernel/lx/ath10k-port/src/lx_80211.c
++++ b/kernel/lx/ath10k-port/src/lx_80211.c
+@@ -131,7 +131,7 @@
+ 	int reached;				/* how far the access point has come as the driver's station (IEEE80211_STA_...) */
+ 	int8_t signal;				/* dBm, of the last beacon of the network joined */
+ 	int last_error;
+-	unsigned sent, sent_lost, received, received_group, eapol, rekeys;
++	unsigned sent, sent_keyed, sent_clear, sent_lost, received, received_group, eapol, rekeys;
+ 	unsigned long long joined_at;		/* nanoseconds */
+ };
+ 
+@@ -749,6 +749,11 @@
+ 	IEEE80211_SKB_CB(skb)->flags |= IEEE80211_TX_CTL_HW_80211_ENCAP;
+ 	IEEE80211_SKB_CB(skb)->control.hw_key = radio->pairwise_key;
+ 	radio->sent++;
++	if (IEEE80211_SKB_CB(skb)->control.hw_key != NULL) {
++		radio->sent_keyed++;		/* the firmware is to cipher it with the pairwise key */
++	} else {
++		radio->sent_clear++;		/* it goes out in the clear: right for the handshake's messages, wrong later */
++	}
+ 	frame_send(radio, skb);
+ 	return (true);
+ }
+@@ -1522,6 +1527,13 @@
+ 	mutex_lock(&radio->wiphy->mtx);
+ 	*error = radio->ops->set_key(&radio->hw, SET_KEY, radio->vif, pairwise ? radio->sta : NULL, conf);
+ 	mutex_unlock(&radio->wiphy->mtx);
++	{
++		const uint8_t *a = pairwise ? (radio->sta != NULL ? radio->sta->addr : radio->vif->addr) : radio->vif->addr;
++
++		lx_tell("lx: a %s key of %u bytes (number %u) for %02x%02x%02x%02x%02x%02x: install %d; its index in the hardware %u, "
++		    "flags %#x\n", pairwise ? "pairwise" : "group", conf->keylen, conf->keyidx, a[0], a[1], a[2], a[3], a[4], a[5],
++		    *error, conf->hw_key_idx, conf->flags);
++	}
+ 	return (conf);
+ }
+ 
+@@ -1567,6 +1579,7 @@
+ 	mutex_lock(&radio->wiphy->mtx);
+ 	ret = radio->ops->sta_state(&radio->hw, radio->vif, radio->sta, from, to);
+ 	mutex_unlock(&radio->wiphy->mtx);
++	lx_tell("lx: the station's state %u -> %u: %d%s\n", from, to, ret, ret == 0 ? "" : " (refused)");
+ 	return (ret);
+ }
+ 
+@@ -2010,11 +2023,12 @@
+ 	struct lx_radio *radio = the_radio;
+ 
+ 	if (radio != NULL) {
+-		lx_tell("lx: the network is %s, %llu s after it was joined: %u frames sent (%u could not be), %u received for us and "
+-		    "%u sent to everybody; %u messages of the handshake, the group's key changed %u times; block ack: %u classes "
+-		    "taken, %u refused\n", radio->joined ? "joined" : "NOT joined", radio->joined_at != 0 ? (lx_os_nanoseconds() -
+-		    radio->joined_at) / 1000000000ull : 0, radio->sent, radio->sent_lost, radio->received, radio->received_group,
+-		    radio->eapol, radio->rekeys, radio->ba_sessions, radio->ba_refused);
++		lx_tell("lx: the network is %s, %llu s after it was joined: %u frames sent (%u keyed, %u clear, %u could not be), "
++		    "%u received for us and %u sent to everybody; %u messages of the handshake, the group's key changed %u times; "
++		    "block ack: %u classes taken, %u refused\n", radio->joined ? "joined" : "NOT joined", radio->joined_at != 0 ?
++		    (lx_os_nanoseconds() - radio->joined_at) / 1000000000ull : 0, radio->sent, radio->sent_keyed, radio->sent_clear,
++		    radio->sent_lost, radio->received, radio->received_group, radio->eapol, radio->rekeys, radio->ba_sessions,
++		    radio->ba_refused);
+ 	}
+ }
+ 

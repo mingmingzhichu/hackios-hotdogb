@@ -1,0 +1,46 @@
+--- a/drivers/board/backlight.c
++++ b/drivers/board/backlight.c
+@@ -222,6 +222,12 @@
+ #define   DMA_CTRL_EMBEDDED             (1u << 28)
+ #define   DMA_CTRL_LOW_POWER            (1u << 26)
+ #define   DMA_CTRL_BROADCAST            (3u << 30)
++#define DSI_TRIG_CTRL                   0x080
++#define   TRIG_DMA_TRIGGER(n)           ((n) << 0)      /* 0 none, 1 SEOF, 2 TE, 4 SW, 5 SW+SEOF, 6 SW+TE */
++#define   TRIG_MDP_TRIGGER(n)           ((n) << 4)      /* what a transfer the control path asks waits for */
++#define   TRIG_STREAM(n)                ((n) << 8)
++#define   TRIG_BLOCK_DMA_IN_FRAME       (1u << 12)
++#define   TRIG_TE_PIN                   (1u << 31)      /* the panel's dedicated TE line into the PHY */
+ #define DSI_DMA_CMD_LENGTH              0x04c
+ #define DSI_CMD_MODE_DMA_SW_TRIGGER     0x090
+ #define DSI_INT_CTRL                    0x110
+@@ -591,6 +597,30 @@
+ 	}
+ 	panel_hz = 90;
+ 	say("panel: timing switched (F0 5A 5A; 60 10; F0 A5 A5): the panel scans at 90 Hz\n");
++	{
++		uint32_t te = 0;
++
++		if (PE_parse_boot_argn("fb_te", &te, sizeof(te)) && te == 1) {
++			static const uint8_t tear_on[2] = { 0x35, 0x00 };
++
++			/*
++			 * The panel's tearing-effect line: DCS set_tear_on (0x35) asks the panel to toggle it at its
++			 * refresh (the stock tree says DSITECheckEnable with a dedicated TE pin, and mainline's panel
++			 * driver sends 0x35 0x00 in its init), and the controller then waits for its edge before every
++			 * transfer the control path asks for (TRIG_CTRL: MDP_TRIGGER = TE), so a frame is written while
++			 * the panel is not reading out, and nothing tears. The watchdog's own DMA commands stay
++			 * software-triggered. Without fb_te=1 nothing of this is sent or written.
++			 */
++			if (!panel_dcs_packet(tear_on, 2)) {
++				say("panel: fb_te=1: the set_tear_on (0x35) packet did not go through: TE stays off\n");
++				return;
++			}
++			wr(dsi + DSI_TRIG_CTRL, TRIG_TE_PIN | TRIG_MDP_TRIGGER(2) | TRIG_DMA_TRIGGER(4) | TRIG_STREAM(2) |
++			    TRIG_BLOCK_DMA_IN_FRAME);
++			say("panel: fb_te=1: the panel's TE line is on and transfers wait for its edge (TRIG_CTRL %#x)\n",
++			    rd(dsi + DSI_TRIG_CTRL));
++		}
++	}
+ }
+ 
+ /* ---- the light, followed ------------------------------------------------------------------------- */

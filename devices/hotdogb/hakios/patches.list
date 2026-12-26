@@ -9,6 +9,8 @@ wcn3990/wcn3990-wifi.patch
 wcn3990/apple80211-keyed-join.patch
 # Wi-Fi 4-way: an access point that misses our answer sends its message again (the same counter): answer a message 4 again (reason 15 was its giving up)
 wcn3990/wifi-m3-replay.patch
+# Wi-Fi keys: say every install (pair, peer, index, result) and count the frames sent keyed or clear, to see why the access point reads nothing after the handshake
+wcn3990/wifi-key-diagnose.patch
 # Synaptics S3706 RMI4 touch (new file touch/synaptics.c copied first)
 touch/touch-synaptics.patch
 # Adreno 640 GPU bring-up on SM8150: GCC/GPUCC/GMU/SMMU, firmware names, 1 MB GMEM
@@ -51,5 +53,7 @@ display_pair.patch
 display_cmd_mode.patch
 # Display scan: follow the interface whose frame counter counts (hotdogb read intf1, whose counter never ticks; renoir counts on intf1) to pace frames by the panel
 display-intf-probe.patch
+# Display TE: fb_te=1 asks the panel for its tearing-effect line (DCS 0x35) and has every transfer wait for its edge (stock and mainline do this; off by default)
+display-te.patch
 # Battery: per-board gauge model from board.dts battery { } (cell resistance, how far the gauge may differ): hotdogb cell and gauge
 battery_model.patch
