@@ -46,3 +46,5 @@ display_intf.patch
 display_tear.patch
 # Display: CTL_FLUSH INTF group bit back to 31 (CTL_INTF_FLUSH 1<<intf), DSI framing/error regs dump, fb_tear=2/3 restart tearcheck
 display_tear2.patch
+# Display: fb_autorefresh knob (0 = clear INTF_TEAR_AUTOREFRESH_CONFIG 0x2b4 that the firmware left enabled)
+display_auto.patch
