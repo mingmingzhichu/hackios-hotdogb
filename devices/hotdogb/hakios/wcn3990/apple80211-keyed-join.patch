@@ -1,0 +1,29 @@
+diff --git a/drivers/board/apple80211.c b/drivers/board/apple80211.c
+index 4aa9ea9..40f6dc3 100644
+--- a/drivers/board/apple80211.c
++++ b/drivers/board/apple80211.c
+@@ -718,10 +718,20 @@ set_join(const struct apple80211req *request, char *said, size_t said_size)
+ 	 * the network cannot be joined that way and give back only "failed", after leaving the network joined before.
+ 	 */
+ 	if ((refused = auth_refused(asked->auth_upper)) >= 0) {
+-		hakios_say("apple80211: A JOIN OF %s IS REFUSED (authentication %#x): %s; the station joins WPA2 networks with a "
+-		    "passphrase\n", auth_unbuilt[refused].name, asked->auth_upper, auth_unbuilt[refused].why);
+-		error = EINVAL;
+-		goto out;
++		/*
++		 * Darwin 26/27 hands a personal network's passphrase with 0x1 in auth_upper, which the iOS 16.7 numbers
++		 * below call an enterprise (802.1X) network; an enterprise join carries no key. With a passphrase or its
++		 * key, let the station try the network as WPA2 (or WPA3 when SAE is asked for too) instead of refusing a
++		 * network the interface can join.
++		 */
++		bool keyed = (asked->key_cipher == CIPHER_PASSPHRASE && asked->key_length >= 8 && asked->key_length <= 63) ||
++		    (asked->key_cipher == CIPHER_PMK && asked->key_length == sizeof(what->pmk));
++		if (refused != 2 || !keyed) {
++			hakios_say("apple80211: A JOIN OF %s IS REFUSED (authentication %#x): %s; the station joins WPA2 networks with a "
++			    "passphrase\n", auth_unbuilt[refused].name, asked->auth_upper, auth_unbuilt[refused].why);
++			error = EINVAL;
++			goto out;
++		}
+ 	}
+ 	if (asked->ssid_length == 0 || asked->ssid_length > sizeof(what->ssid)) {
+ 		error = EINVAL;

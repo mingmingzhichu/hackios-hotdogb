@@ -5,6 +5,8 @@
 
 # WiFi / MPSS (WCN3990) and the ath10k LinuxKPI port (new files copied first)
 wcn3990/wcn3990-wifi.patch
+# WiFi join: Darwin 26/27 marks a personal network's passphrase with auth 0x1 (iOS 16.7's enterprise bit); a keyed join is tried as WPA2
+wcn3990/apple80211-keyed-join.patch
 # Synaptics S3706 RMI4 touch (new file touch/synaptics.c copied first)
 touch/touch-synaptics.patch
 # Adreno 640 GPU bring-up on SM8150: GCC/GPUCC/GMU/SMMU, firmware names, 1 MB GMEM
