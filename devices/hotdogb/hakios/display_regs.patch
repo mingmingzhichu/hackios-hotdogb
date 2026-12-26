@@ -1,18 +1,19 @@
 diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
-index 7d10fb5..ef8788a 100644
+index 7d10fb5..5352723 100644
 --- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
 +++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
-@@ -192,6 +192,9 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
+@@ -192,6 +192,10 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
   * (red, green, blue, white) and flush it -- the display path tested without the profile's drawing code.
   */
  static TUNABLE(uint32_t, gBars, "fb_bars", 0);
 +/* display_regs experiments: the interface's flush bit mask (0: 1 << interface index), and a second start 20 ms later */
 +static TUNABLE(uint32_t, gIntfFlush, "fb_intf_flush", 0);
 +static TUNABLE(uint32_t, gStartTwice, "fb_start_twice", 0);
++static TUNABLE(uint32_t, gKickGapMs, "fb_kick_gap_ms", 20);   /* (fb_start_twice: ms between the two kicks) */
  /*
   * Boot-arg fb_small=0: the drawers anywhere, as before. By default, on a phone with slower cores
   * (three Cortex-A55 beside four A78 on a Snapdragon 780G), the presenter and its helpers are bound to those, one
-@@ -1062,6 +1065,44 @@ mapPhysical(uint64_t phys, uint64_t length, IOOptionBits cache)
+@@ -1062,6 +1066,44 @@ mapPhysical(uint64_t phys, uint64_t length, IOOptionBits cache)
  	return map != NULL ? (void *) map->getVirtualAddress() : NULL;     /* (the map is kept: never released) */
  }
  
@@ -57,7 +58,7 @@ index 7d10fb5..ef8788a 100644
  /*
   * Flipping's buffers and registers (gFlip), once the panel's geometry is known. Off -- frames written into the one buffer
   * as before -- unless the board names the pipe, the control path and the reservation, and the pipe is seen fetching the
-@@ -1158,6 +1199,8 @@ IOMobileFramebuffer::flipStart(void)
+@@ -1158,6 +1200,8 @@ IOMobileFramebuffer::flipStart(void)
  		}
  	}
  	fIntfRegs = board->display.intf != 0 ? (volatile uint32_t *) mapPhysical(board->display.intf, 0x1000, kIOMapInhibitCache) : NULL;
@@ -66,7 +67,7 @@ index 7d10fb5..ef8788a 100644
  	fFlipPhys[0] = vinfo.v_physaddr;
  	fFlipVirt[0] = fBase;
  	/*
-@@ -1451,7 +1494,7 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
+@@ -1451,7 +1495,7 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
  		pipe2[SSPP_SRC0_ADDR / 4] = (uint32_t) address2;
  	}
  	hakios_mmio_watch("ctl0 CTL_INTF_FLUSH", ctlPhys + CTL_INTF_FLUSH);
@@ -75,7 +76,7 @@ index 7d10fb5..ef8788a 100644
  	flush = (1u << bit) | CTL_FLUSH_INTF;
  	if (pair) {
  		/* (a 1080-wide DSC panel in two 540-wide halves, each with its own pipe, mixer and DSC encoder (SM8150's DPU 5):
-@@ -1477,6 +1520,16 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
+@@ -1477,6 +1521,21 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * pipe2, volatile uint3
  			    (unsigned long long) address, pair ? "both pipes" : "one pipe", flush,
  			    pair ? " CTL_DSC_FLUSH 0x3" : "", ctl[CTL_FLUSH / 4], ctl[CTL_START / 4]);
  		}
@@ -84,10 +85,15 @@ index 7d10fb5..ef8788a 100644
 +			displayRegs("30 ms after the first start", ctl);
 +		}
 +		if (pair && said == 1 && gStartTwice != 0) {
-+			delay_for_interval(20000, NSEC_PER_USEC);
++			const uint32_t gap = gKickGapMs != 0 ? gKickGapMs : 20;
++
++			delay_for_interval((uint64_t) gap * 1000, NSEC_PER_USEC);
++			ctl[CTL_INTF_FLUSH / 4] = gIntfFlush != 0 ? gIntfFlush : 1u << intf;
++			ctl[CTL_DSC_FLUSH / 4] = 3u;
++			ctl[CTL_FLUSH / 4] = flush;
 +			ctl[CTL_START / 4] = 1;
 +			__builtin_arm_dsb(0xf);
-+			IOLog("MiniIOMobileFramebuffer: fb_start_twice: CTL_START written again\n");
++			IOLog("MiniIOMobileFramebuffer: fb_start_twice: CTL_FLUSH %#x written with CTL_START again %u ms later\n", flush, gap);
 +		}
  	}
  	hakios_mmio_watch(NULL, 0);
