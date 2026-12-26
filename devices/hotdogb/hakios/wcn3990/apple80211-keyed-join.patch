@@ -1,8 +1,27 @@
 diff --git a/drivers/board/apple80211.c b/drivers/board/apple80211.c
-index 4aa9ea9..40f6dc3 100644
+index 4aa9ea9..e81ad3c 100644
 --- a/drivers/board/apple80211.c
 +++ b/drivers/board/apple80211.c
-@@ -718,10 +718,20 @@ set_join(const struct apple80211req *request, char *said, size_t said_size)
+@@ -710,18 +710,36 @@ set_join(const struct apple80211req *request, char *said, size_t said_size)
+ 		goto out;
+ 	}
+ 	/* (lengths and kinds only: the name, the access point and the key stay out of the log) */
+-	snprintf(said, said_size, " (a join: a name of %u bytes, %s access point, authentication %#x/%#x, a key of %u bytes of kind %u)",
+-	    asked->ssid_length, asked->bssid[0] | asked->bssid[1] | asked->bssid[2] | asked->bssid[3] | asked->bssid[4] |
+-	    asked->bssid[5] ? "a given" : "any", asked->auth_lower, asked->auth_upper, asked->key_length, asked->key_cipher);
++	snprintf(said, said_size, " (a join: a name of %u bytes, %s access point, authentication %#x/%#x, a key of %u bytes of kind %u, "
++	    "key version %u, flags %#x index %u)", asked->ssid_length, asked->bssid[0] | asked->bssid[1] | asked->bssid[2] |
++	    asked->bssid[3] | asked->bssid[4] | asked->bssid[5] ? "a given" : "any", asked->auth_lower, asked->auth_upper,
++	    asked->key_length, asked->key_cipher, asked->key_version, asked->key_flags, asked->key_index);
++	{
++		const uint32_t *w = (const uint32_t *)(const void *)asked;
++
++		hakios_say("apple80211: join request (%u bytes)%s; raw %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
++		    request->req_len, said, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13],
++		    w[14], w[15], w[16], w[17]);
++	}
+ 	/*
+ 	 * Refused here, with the reason said, rather than handed to the station as WPA2 with a passphrase: it would scan, find
  	 * the network cannot be joined that way and give back only "failed", after leaving the network joined before.
  	 */
  	if ((refused = auth_refused(asked->auth_upper)) >= 0) {
@@ -27,3 +46,22 @@ index 4aa9ea9..40f6dc3 100644
  	}
  	if (asked->ssid_length == 0 || asked->ssid_length > sizeof(what->ssid)) {
  		error = EINVAL;
+@@ -807,9 +825,17 @@ set(const struct apple80211req *request, char *said, size_t said_size)
+ 		snprintf(said, said_size, " (taken: value %d, first byte %u)", request->req_val, first);
+ 		return 0;
+ 	}
+-	default:
++	default: {
++		static unsigned said;
++
++		if (said < 30) {
++			said++;
++			hakios_say("apple80211: a set of %d (%s), value %d, %u bytes, is not built\n", request->req_type,
++			    type_name(request->req_type), request->req_val, request->req_len);
++		}
+ 		return EOPNOTSUPP;
+ 	}
++	}
+ }
+ 
+ /* ---- events -------------------------------------------------------------------------------------------- */
