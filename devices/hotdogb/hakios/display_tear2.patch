@@ -1,0 +1,93 @@
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 7ac4e3b..b9f6cf2 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -196,7 +196,8 @@ static TUNABLE(uint32_t, gBars, "fb_bars", 0);
+ static TUNABLE(uint32_t, gIntfFlush, "fb_intf_flush", 0);
+ static TUNABLE(uint32_t, gIntfBit, "fb_intf_bit", 0xffffffff);   /* (the bit 31 - index unless given) */
+ /* fb_tear: 0 leave the firmware's tearcheck, 1 turn it off, 2 program it the way SDE does (height 0xfff0,
+- * init/start 0x960, rd_ptr 0x961, threshold 4/4, wrcount 0x965) */
++ * init/start 0x960, rd_ptr 0x961, threshold 4/4, wrcount 0x965, external TE bit kept, block restarted),
++ * 3 the firmware's values with the block restarted (TEAR_CHECK_EN 1 -> 0 -> 1) */
+ static TUNABLE(uint32_t, gTear, "fb_tear", 0);
+ static TUNABLE(uint32_t, gStartTwice, "fb_start_twice", 0);
+ static TUNABLE(uint32_t, gKickGapMs, "fb_kick_gap_ms", 20);   /* (fb_start_twice: ms between the two kicks) */
+@@ -302,14 +303,17 @@ extern "C" void hakios_cpufreq_hint(void);   /* board/adreno.c: "THE BUS HUNG" *
+ #define CTL_FLUSH_MASK_CTL      (1u << 17)              /* (the control block's own bit, set with a mixer) */
+ #define CTL_FLUSH_DSC           (1u << 22)              /* (DSC_IDX: CTL_DSC_FLUSH's bits) */
+ #define CTL_INTF_FLUSH          0x110
+-/* (sde_hw_ctl.c: "List of INTF bits in CTL_FLUSH", intf_tbl = { SDE_NONE, 31, 30, 29, 28 }: INTF_0 flushes on bit 31,
+- * INTF_1 on bit 30, INTF_2 on 29, INTF_3 on 28.  The panel's interface is intf1 at 0xae6b800, so bit 31 before
+- * flushed intf0 and left intf1's own flush out) */
++/* (sde_hw_ctl.c, SDE_CTL_ACTIVE_CFG -- how SM8150's control path flushes: CTL_DSC_FLUSH 0x104 and CTL_INTF_FLUSH 0x110
++ * hold one bit per block, while CTL_FLUSH carries group bits that say "take them too": bit 31 INTF_IDX (which triggers
++ * CTL_INTF_FLUSH, its value 1 << intf index from intf_flush_tbl) and bit 22 DSC_IDX (CTL_DSC_FLUSH).  The intf_tbl of the
++ * older path (31/30/29/28) does not apply here: with bit 30 written, 30 ms after a start CTL_FLUSH still read
++ * 0x40000000 and CTL_INTF_FLUSH read 2 -- bit 30 is PERIPH_IDX and was never taken) */
+ static inline uint32_t
+ ctlFlushIntf(uint32_t index)
+ {
+-	const uint32_t chosen = gIntfBit != 0xffffffffu ? gIntfBit : (index < 4 ? 31u - index : 31u);
++	const uint32_t chosen = gIntfBit != 0xffffffffu ? gIntfBit : 31u;      /* (INTF_IDX, the group bit) */
+ 
++	(void) index;
+ 	return 1u << chosen;
+ }
+ class IOMobileFramebuffer;
+@@ -1101,7 +1105,7 @@ displayRegs(const char * when, volatile uint32_t * ctl)
+ {
+ 	static const uint16_t iro1[] = { 0x000, 0x004, 0x008, 0x060, 0x080, 0x084, 0x090, 0x0a8 };
+ 	static const uint16_t iro2[] = { 0x26c, 0x270, 0x274, 0x278, 0x27c, 0x280, 0x284, 0x288, 0x28c, 0x290, 0x294 };
+-	static const uint16_t iro3[] = { 0x29c, 0x2a0, 0x2a4, 0x2a8, 0x2b0, 0x2b4, 0x2b8 };
++	static const uint16_t iro3[] = { 0x298, 0x29c, 0x2a0, 0x2a4, 0x2a8, 0x2ac, 0x2b0, 0x2b4, 0x2b8 };
+ 	static const uint16_t cro[] = { 0x000, 0x004, 0x008, 0x010, 0x014, 0x018, 0x01c, 0x030, 0x0e8, 0x0f4, 0x100, 0x104, 0x110 };
+ 	static volatile uint32_t * dsi;
+ 
+@@ -1119,6 +1123,13 @@ displayRegs(const char * when, volatile uint32_t * ctl)
+ 	if (dsi != NULL) {
+ 		IOLog("MiniIOMobileFramebuffer: regs %s dsi0: 004=%x 008=%x 03c=%x 04c=%x 090=%x 110=%x\n", when,
+ 		    dsi[0x004 / 4], dsi[0x008 / 4], dsi[0x03c / 4], dsi[0x04c / 4], dsi[0x090 / 4], dsi[0x110 / 4]);
++		/* (dsi.xml.h offsets + 4: 0x00c FIFO_STATUS bit 0x80 CMD_MDP_FIFO_UNDERFLOW, 0x058 CMD_MDP_STREAM_CTRL
++		 * (WORD_COUNT[31:16] VC[9:8] DATA_TYPE[5:0]), 0x05c STREAM_TOTAL (V[27:16] H[11:0]), 0x084 TRIG_CTRL
++		 * (TE bit31, MDP_TRIGGER[6:4], DMA_TRIGGER[2:0], STREAM[9:8], BLOCK_DMA_WITHIN_FRAME bit12), 0x068
++		 * ACK_ERR_STATUS, 0x0b4 DLN0_PHY_ERR, 0x0c0 TIMEOUT_STATUS, 0x10c ERR_INT_MASK0) */
++		IOLog("MiniIOMobileFramebuffer: regs %s dsi0b: 00c=%x 058=%x 05c=%x 084=%x 068=%x 0b4=%x 0c0=%x 10c=%x\n", when,
++		    dsi[0x00c / 4], dsi[0x058 / 4], dsi[0x05c / 4], dsi[0x084 / 4], dsi[0x068 / 4], dsi[0x0b4 / 4],
++		    dsi[0x0c0 / 4], dsi[0x10c / 4]);
+ 	}
+ }
+ 
+@@ -1184,16 +1195,32 @@ tearSetup(volatile uint32_t * intf, uint32_t height)
+ 		IOLog("MiniIOMobileFramebuffer: tear: tearcheck off (en %#x), was vcount %#x height %#x wrcount %#x\n", was_en,
+ 		    intf[0x288 / 4], intf[0x28c / 4], intf[0x290 / 4]);
+ 	} else if (gTear == 2) {
+-		intf[0x288 / 4] = (1u << 19) | 0x85u;           /* (VSYNC_COUNTER_EN + the firmware's vsync count) */
++		/* (sde_encoder_phys_cmd_tearcheck_config: SYNC_CONFIG_HEIGHT 0xfff0, init/start = vdisplay, rd_ptr_irq vdisplay+1,
++		 * threshold start 4 continue 4, SYNC_WRCOUNT start + threshold + 1.  The external TE bit (bit 20) and the vsync
++		 * count stay as the firmware had them: SDE sets hw_vsync_mode 0 at setup and connects the external TE right
++		 * after the first kickoff, so in steady state both are set.  The block is turned off then on again so its
++		 * counters restart with the new values) */
++		const uint32_t vsync = intf[0x288 / 4];
++
++		intf[0x288 / 4] = (vsync & ((1u << 20) | 0xffu)) | (1u << 19);
+ 		intf[0x28c / 4] = 0xfff0u;
+ 		intf[0x294 / 4] = height;
+ 		intf[0x2a0 / 4] = height;
+ 		intf[0x2a4 / 4] = height + 1;
+ 		intf[0x29c / 4] = (4u << 16) | 4u;
+ 		intf[0x290 / 4] = height + 4 + 1;
++		intf[0x284 / 4] = 0;
++		delay_for_interval(1000, NSEC_PER_USEC);
+ 		intf[0x284 / 4] = 1;
+ 		IOLog("MiniIOMobileFramebuffer: tear: tearcheck programmed (height 0xfff0, init/start %#x, rdptr %#x, threshold 4/4, wrcount %#x), was en %#x vcount %#x\n",
+ 		    height, height + 1, height + 5, was_en, intf[0x288 / 4]);
++	} else if (gTear == 3) {
++		/* (the firmware's tearcheck values, only the block restarted: TEAR_CHECK_EN 1 -> 0 -> 1) */
++		intf[0x284 / 4] = 0;
++		delay_for_interval(1000, NSEC_PER_USEC);
++		intf[0x284 / 4] = 1;
++		IOLog("MiniIOMobileFramebuffer: tear: tearcheck restarted with the firmware's values (en %#x vcount %#x height %#x wrcount %#x)\n",
++		    was_en, intf[0x288 / 4], intf[0x28c / 4], intf[0x290 / 4]);
+ 	}
+ }
+ 
