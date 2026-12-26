@@ -1,0 +1,55 @@
+--- a/graphics/arcturus/runtime/ArcturusEngineCA.m
++++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
+@@ -3352,6 +3352,13 @@
+ 		}
+ 	}
+ 	hm_library_stand_ins();
++	/* metal_fs64=1: every fragment stage compiled for waves of 64, as turnip compiles one where 128-wide waves do not
++	 * fit twice (compiler.cpp, fsWaves64; the stages of the two sizes are filed under different names). Off by
++	 * default: the compiler decides between 64 and 128 where the registers fit twice. */
++	if (hm_boot_arg_set("metal_fs64=1")) {
++		setenv("HAKIOS_METAL_FS_WAVE", "64", 1);
++		hm_print("metal_fs64=1: fragment stages in waves of 64\n");
++	}
+ 	ca_prof_start();
+ 	/* (hakios) the window server's compiled stages kept on disk (arcturus-engine: compileStage's cache), so that a
+ 	 * CoreAnimation shader compiled once is not compiled again by the next window server; and no listings.
+diff --git a/graphics/arcturus/src/compiler.cpp b/graphics/arcturus/src/compiler.cpp
+index bcbf364..9094223 100644
+--- a/graphics/arcturus/src/compiler.cpp
++++ b/graphics/arcturus/src/compiler.cpp
+@@ -1065,6 +1065,14 @@ bool needsQuadHelpers(nir_shader* nir) {
+ 
+ // Whether a stage works across its subgroup (a SIMD-group to Metal): asks its size or its lane, or reads, votes, reduces
+ // or shuffles over it. Quad operations are not among them: a quad is four lanes at any wave size.
++// HAKIOS_METAL_FS_WAVE=64 in the environment (the plug-in's metal_fs64=1): every fragment stage in waves of 64, instead
++// of waves of 128 where its registers fit twice (ir3_should_double_threadsize). Read at each compilation and mixed into
++// the stage's cache name, so the stages of the two sizes never stand for each other.
++static bool fsWaves64() {
++    const char* w = getenv("HAKIOS_METAL_FS_WAVE");
++    return w != nullptr && strcmp(w, "64") == 0;
++}
++
+ bool usesSubgroup(nir_shader* nir) {
+     nir_foreach_function_impl(impl, nir) {
+         nir_foreach_block(block, impl) {
+@@ -1152,7 +1160,7 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why) {
+     // (tu_shader.cc's SINGLE_OR_DOUBLE): a variant built by hand has its options zeroed, and zero is IR3_SINGLE_ONLY,
+     // which held every fragment stage here to 64. A stage that works across its subgroup keeps 64, the size it was
+     // given before
+-    if (v->type == MESA_SHADER_FRAGMENT && !usesSubgroup(nir)) {
++    if (v->type == MESA_SHADER_FRAGMENT && !usesSubgroup(nir) && !fsWaves64()) {
+         v->shader_options.api_wavesize = v->shader_options.real_wavesize = IR3_SINGLE_OR_DOUBLE;
+     }
+     t.shader->variants = v;
+@@ -1632,6 +1640,10 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
+     const uint32_t layout[3] = {uint32_t(sizeof(Stage)), uint32_t(sizeof(Kernel)), iboBase};
+     mix(kCacheBuild, strlen(kCacheBuild));
+     mix(layout, sizeof(layout));
++    if (fsWaves64()) {
++        static const char wave[] = "fs-wave-64";
++        mix(wave, sizeof(wave));
++    }
+     mix(bitcode, size);
+     // (a multisample target's fetch is another stage; a single-sample one's name is as it always was)
+     if (fbSamples > 1) {

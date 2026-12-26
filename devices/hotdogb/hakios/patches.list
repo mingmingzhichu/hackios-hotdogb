@@ -31,6 +31,10 @@ arcturus-a640.patch
 arcturus-spec-defer.patch
 # Arcturus Engine: a tile's framebuffer fetch names its GMEM bin at the GPU address (GMEM_BASE 0x100000 on the A640)
 arcturus-gmem-base.patch
+# Arcturus Engine: metal_fs64=1 compiles fragment stages for waves of 64 (A/B toggle, off by default)
+arcturus-fs64.patch
+# Window server: CA_HEARTBEAT_RATE from the panel's refresh (90 Hz) so CoreAnimation tells apps more than 60 (upstream #40)
+inject-heartbeat.patch
 # Modem / SIM: SM8150 MPSS bring-up over APCS + QMI UIM/NAS probe
 modem_sm8150.patch
 # Display: display_probe diagnostics, DPU 5/6 interface flush bit, scanout/flip config
