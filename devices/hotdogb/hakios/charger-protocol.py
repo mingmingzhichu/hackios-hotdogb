@@ -90,15 +90,18 @@ typedef struct efi_charger_ex {
  * (GUID, revision 0x10009 and slot offsets read from that driver's interface
  * table): initialize takes the enable flag alone, GetChargingAction is at
  * +0x48 and is called as GetChargingAction(action, status, display), the call
- * QcomChargerApp makes.  Only status reads are made: take_action is never
- * called, so current/voltage limits and the firmware's JEITA checks are left
- * alone.
+ * QcomChargerApp makes.  TakeAction at +0x50 is the other half of that pair:
+ * the charging state machine lives there (QcomChargerApp calls Get then
+ * Take(action, info)); Get alone only reads.  The loader calls Take while a
+ * charger is attached, so the firmware starts and keeps the charge going --
+ * current/voltage limits and JEITA stay the firmware's, applied inside Take.
  */
 typedef struct efi_qcom_charger {
 \tuint64_t revision;
 \tefi_status (EFIAPI *initialize)(uint8_t enable);
 \tvoid *reserved_10[7];
 \tefi_status (EFIAPI *get_charging_action)(uint32_t *action, void *battery_status, uint8_t display);
+\tefi_status (EFIAPI *take_action)(uint32_t action, void *battery_status);
 } efi_qcom_charger;
 ''')
 
@@ -114,6 +117,29 @@ sub('arch/arm64/boot/src/charger.c',
 sub('arch/arm64/boot/src/charger.c',
     'gauge_status = QCOM_CHARGER->get_charging_action(QCOM_CHARGER, &action, &status, 0);',
     'gauge_status = QCOM_CHARGER->get_charging_action(&action, &status, 1);')
+
+# The action the firmware asked for is carried out with TakeAction(action, status): the charging
+# state machine is that call's (QcomChargerApp calls Get then Take the same way), and Get alone
+# only reads.  With XNU running nothing else ever started a charge.  Only while a charger is
+# attached: with none, the actions are waits and the firmware's own shutdown orders, not for a
+# running kernel to carry out.  Current/voltage limits and JEITA stay the firmware's -- applied
+# inside TakeAction.
+sub('arch/arm64/boot/src/charger.c',
+'''\t\t\tcharger_shared.charger_action = action;
+\t\t\tif (status.battery_voltage_mv >= 2500''',
+'''\t\t\tcharger_shared.charger_action = action;
+\t\t\t/* (Get then Take, as QcomChargerApp: Take is the state machine) */
+\t\t\tif (plugged) {
+\t\t\t\tefi_status take_status = QCOM_CHARGER->take_action(action, &status);
+
+\t\t\t\tif (EFI_ERROR(take_status)) {
+\t\t\t\t\tcharger_shared.failures++;
+\t\t\t\t\tif (charger_shared.failures < 8) {
+\t\t\t\t\t\tprint("battery: take action=%x status=%x\\n", (uint64_t)action, (uint64_t)take_status);
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t}
+\t\t\tif (status.battery_voltage_mv >= 2500''')
 
 sub('arch/arm64/boot/src/charger_start.c',
     'init_status = QCOM_CHARGER->initialize(QCOM_CHARGER, 1);',
