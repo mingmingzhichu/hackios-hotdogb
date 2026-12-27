@@ -1,0 +1,164 @@
+--- a/graphics/arcturus/src/compiler.cpp
++++ b/graphics/arcturus/src/compiler.cpp
+@@ -15,6 +15,9 @@
+ #include <unordered_set>
+ #include <sys/stat.h>
+ #include <unistd.h>
++#ifdef __APPLE__
++#include <sys/sysctl.h>
++#endif
+ 
+ #ifdef ARCTURUS_ENGINE_MESA
+ // Mesa's headers carry their own C++ guards (and templates behind them: no extern "C" around these) and are not clean
+@@ -553,14 +556,72 @@
+     return true;
+ }
+ 
+-// ARCTURUS_ENGINE_PHASES=1: each phase of a stage's compile timed, on standard error (where a specialisation's time goes)
++// a boot argument as the phone's processes can see one (they get no environment from this tree)
++static bool bootArgSet(const char* what) {
++#ifdef __APPLE__
++    static char args[2048];
++    static bool read = false;
++    if (!read) {
++        size_t size = sizeof(args) - 1;
++        read = true;
++        args[0] = 0;
++        if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && size < sizeof(args)) args[size] = 0;
++    }
++    return std::strstr(args, what) != nullptr;
++#else
++    (void)what;
++    return false;
++#endif
++}
++
++// ARCTURUS_ENGINE_PHASES=1 (or boot-arg arcturus_phases=1): each phase of a stage's compile timed -- on standard error
++// for the host's runs, and kept for arcturus_engine_last_phases() so that a specialisation's line in the phone's log
++// says where its milliseconds went (where a specialisation's time goes)
++namespace {
++struct PhaseTime {
++    const char* what;
++    double ms;
++};
++thread_local std::vector<PhaseTime> tPhaseTimes;
++thread_local bool tPhasesKnown, tPhasesOn;
++}  // namespace
++
++static bool phasesOn() {
++    static const bool env = getenv("ARCTURUS_ENGINE_PHASES") != nullptr;
++    if (!tPhasesKnown) {
++        tPhasesKnown = true;
++        tPhasesOn = env || bootArgSet("arcturus_phases=1");
++    }
++    return tPhasesOn;
++}
++
+ void phase(const char* what) {
+-    static const bool on = getenv("ARCTURUS_ENGINE_PHASES") != nullptr;
+-    if (!on) return;
+     static thread_local std::chrono::steady_clock::time_point last;
+     const auto now = std::chrono::steady_clock::now();
+-    if (what != nullptr) std::fprintf(stderr, "phase: %-28s %8.1f ms\n", what, std::chrono::duration<double, std::milli>(now - last).count());
++    if (what != nullptr && phasesOn()) {
++        const double ms = std::chrono::duration<double, std::milli>(now - last).count();
++        if (getenv("ARCTURUS_ENGINE_PHASES") != nullptr) std::fprintf(stderr, "phase: %-28s %8.1f ms\n", what, ms);
++        tPhaseTimes.push_back({what, ms});
++    }
+     last = now;
++}
++
++void phasesReset() { tPhaseTimes.clear(); }
++
++size_t lastPhases(char* out, size_t cap) {
++    if (out == nullptr || cap == 0) return 0;
++    size_t n = 0;
++    out[0] = 0;
++    for (const PhaseTime& p : tPhaseTimes) {
++        const int w = std::snprintf(out + n, cap - n, "%s%s %.0f", n != 0 ? "; " : "", p.what, p.ms);
++        if (w < 0 || (size_t)w >= cap - n) {
++            out[n] = 0;
++            break;
++        }
++        n += (size_t)w;
++        if (n + 1 >= cap) break;
++    }
++    return n;
+ }
+ 
+ bool translate(const void* bitcode, size_t size, Translation& t, std::string* why, const FunctionConstants& supplied, const KnownBuffer* known = nullptr) {
+@@ -655,10 +716,17 @@
+     // (called directly, not under NIR_PASS: a debug build validates the whole shader after each, and an uber shader
+     // takes rounds of this. nir_copy_prop's own answer does not count: on CoreAnimation's uber shader it says it made
+     // progress every time, 21 000 rounds and on)
++    // (and the branches a round's folded values decide taken away at once -- boot-arg arcturus_fold_dce=0 to compare
++    // without: the rounds after the first then work on what is left of an uber shader, not on all of it again)
++    const bool foldDce = getenv("ARCTURUS_ENGINE_NO_FOLD_DCE") == nullptr && !bootArgSet("arcturus_fold_dce=0");
+     for (bool progress = known != nullptr; progress;) {
+         nir_copy_prop(t.nir);
+         progress = nir_opt_constant_folding(t.nir);
+         progress = nir_shader_intrinsics_pass(t.nir, foldKnownLoad, nir_metadata_control_flow, const_cast<KnownBuffer*>(known)) || progress;
++        if (progress && foldDce) {
++            const bool cut = nir_opt_dead_cf(t.nir);
++            if (nir_opt_dce(t.nir) || cut) progress = true;
++        }
+     }
+     // ...and the branches the folded values decide taken away at once, with what only they used: ir3's own passes
+     // would do the same, but only after running over the whole uber shader first (ir3_finalize_nir, 494 of a
+@@ -2016,6 +2084,7 @@
+ 
+ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
+                                            const KnownBuffer* known, uint32_t fbSamples) {
++    phasesReset();
+     if (theCompiler() == nullptr) {
+         refuse(why, "ir3 has no compiler for chip 0x06030500");
+         return nullptr;
+--- a/graphics/arcturus/include/arcturus-engine/compiler.hpp
++++ b/graphics/arcturus/include/arcturus-engine/compiler.hpp
+@@ -233,4 +233,9 @@
+ // "not a compute kernel", or that no compiler is in this build.
+ std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants = {});
+ 
++// Where the last compileStage() of this thread spent its time ("air_to_nir 190; the known buffer folded 30; ..."), when
++// ARCTURUS_ENGINE_PHASES or boot-arg arcturus_phases=1 is set (compiler.cpp: phase); empty otherwise. See
++// arcturus_engine_last_phases.
++size_t lastPhases(char* out, size_t cap);
++
+ }  // namespace arcturus::engine
+--- a/graphics/arcturus/include/arcturus-engine/arcturus_engine.h
++++ b/graphics/arcturus/include/arcturus-engine/arcturus_engine.h
+@@ -384,6 +384,9 @@
+     unsigned fs_count, unsigned binding, size_t length, uint8_t *mask);
+ /* STAGE 0 = vertex, 1 = fragment: how many instruction words that stage compiled to */
+ unsigned arcturus_engine_program_stage_words(arcturus_engine_program *program, unsigned stage);
++/* Where the last stage compile of this thread spent its time, "name ms; ..." (compiler.hpp: lastPhases), when the boot
++ * argument arcturus_phases=1 is set; "" otherwise. Returns the length written (without the terminator) */
++size_t arcturus_engine_last_phases(char *out, size_t cap);
+ void arcturus_engine_program_free(arcturus_engine_program *program);
+ /* the buffers made from the kernel and those taken again from a queue's pool since the last call, and the bytes made */
+ void arcturus_engine_buffer_counts(unsigned *made, unsigned *reused, unsigned long long *bytes);
+--- a/graphics/arcturus/src/c_api.cpp
++++ b/graphics/arcturus/src/c_api.cpp
+@@ -1529,6 +1529,8 @@
+     return (stage == 0 ? p->program->program.vs : p->program->program.fs).k.numWords;
+ }
+ 
++size_t arcturus_engine_last_phases(char* out, size_t cap) { return lastPhases(out, cap); }
++
+ // FUNCTION of LIBRARY as WANT (a vertex or a fragment function): its bitcode, or nullptr with the reason left
+ static bool functionBitcode(arcturus_engine_library* l, const char* function, MetalFunction::Type want, const uint8_t** bytes, uint64_t* length) {
+     const MetalFunction* f = l->lib.find(function != nullptr ? function : "");
+--- a/graphics/arcturus/runtime/ArcturusEngineCA.m
++++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
+@@ -10887,6 +10887,11 @@
+ 					 "fnv %016llx, %s\n", arcturus_engine_program_name(_program), _specLength, _specBinding, arcturus_engine_program_stage_words(p, 1),
+ 					 arcturus_engine_program_stage_words(_program, 1), (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6,
+ 					 (unsigned long)[_fsAir length], (unsigned long long)fnv, what);
++				/* (boot-arg arcturus_phases=1: where those milliseconds went, phase by phase, compiler.cpp's phase) */
++				char phases[512];
++				if (arcturus_engine_last_phases(phases, sizeof phases) != 0) {
++					hm_print("specialise phases: %s %s\n", arcturus_engine_program_name(_program), phases);
++				}
+ 			}
+ 			pthread_mutex_lock(&_specLock);
+ 			if (p != NULL) {

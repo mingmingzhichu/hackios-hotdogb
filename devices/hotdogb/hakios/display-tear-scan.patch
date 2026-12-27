@@ -1,0 +1,104 @@
+--- a/drivers/board/adreno.c
++++ b/drivers/board/adreno.c
+@@ -4644,6 +4644,14 @@
+ static uint32_t scan_intf_at;
+ 
+ /*
++ * The tear check's count (INTF_TEAR_INT_COUNT, +0x298; the external TE resets it to INTF_TEAR_INT_COUNT_INIT,
++ * +0x294), as raphael of this DPU reads it: where the frame counters do not count (hotdogb's do not, probe in
++ * scan_start below), the tear check's count may still move and tells where in the frame the panel is.
++ */
++static bool scan_tear;
++static uint32_t scan_tear_init, scan_tear_last, scan_tear_frames;
++
++/*
+  * A video panel (redwood's, display_probe() there: intf1's timing engine on, 476 clocks a line, 2432 lines a refresh at
+  * 119.93 Hz, the picture's rows on lines 12 to 2411) is read out without pause: the line counter goes 0 to 2431 and
+  * round again, a row read 12 lines after its number. What follows is the same -- a band of rows written between two
+@@ -4735,6 +4743,35 @@
+ 			printf("adreno: NO INTERFACE'S FRAME COUNTER COUNTS (read at %#x and %#x): the panel gives no readout\n",
+ 			    display->intf_page + at[0], display->intf_page + at[1]);
+ 			scan_intf_at = display->intf_at;
++			/*
++			 * The tear check's count, as raphael reads it (fb_scan, same DPU): INTF_TEAR_INT_COUNT (+0x298)
++			 * low 16 bits are the read pointer, the external TE resetting it to INIT (+0x294).  The display
++			 * driver's fb_tear=2 programs the block the SDE way (enable +0x284, external TE bit of +0x288,
++			 * init = height), so with fb_te=1's TE edges it may count here while the frame counter stands
++			 * still.  Only what moves is taken; what does not leaves the scan model off, as before.
++			 */
++			for (unsigned i = 0; i < 2 && !scan_tear; i++) {
++				uint32_t b = disp_intf.base + at[i];
++				uint32_t enable = rd(b + 0x284), config = rd(b + 0x288);
++				uint32_t init = rd(b + 0x294), count = rd(b + 0x298);
++
++				printf("adreno: intf at %#x tear check: enable %#x config %#x init %#x count %#x\n",
++				    display->intf_page + at[i], enable, config, init, count);
++				if ((enable & 1) && ((config >> 19) & 3) == 3) {
++					sleep_us(250);
++					uint32_t later = rd(b + 0x298);
++
++					if (later != count) {
++						scan_tear = true;
++						scan_intf_at = at[i];
++						scan_tear_init = init;
++						scan_tear_last = (later - init) & 0xffff;
++						scan_tear_frames = 0;
++						printf("adreno: the tear check COUNTS on the interface at %#x: the panel's readout phase is readable\n",
++						    display->intf_page + at[i]);
++					}
++				}
++			}
+ 		}
+ 	}
+ 	scan_video = scan_ready && rd(disp_intf.base + scan_intf_at + 0x000) != 0;   /* (its own timing: a video panel) */
+@@ -4752,11 +4789,30 @@
+ 		scan_ready = false;             /* somebody took the registers' clock: never read them again */
+ 		return false;
+ 	}
++	if (scan_tear) {
++		/* (count - init) wraps to zero at every TE edge: the line is the count and the frame its wraps */
++		uint32_t count = (rd(disp_intf.base + scan_intf_at + 0x298) - scan_tear_init) & 0xffff;
++
++		if (count + 8 < scan_tear_last) {
++			scan_tear_frames++;
++		}
++		scan_tear_last = count;
++		*line = count;
++		*frame = scan_tear_frames;
++		return true;
++	}
+ 	*line = rd(disp_intf.base + scan_intf_at + 0x0b0);
+ 	*frame = rd(disp_intf.base + scan_intf_at + 0x0ac);
+ 	return true;
+ }
+ 
++/* True when the scan numbers are the tear check's count (the frame counters do not count on this board). */
++bool
++hakios_display_scan_tear(void)
++{
++	return scan_ready && scan_tear;
++}
++
+ /*
+  * Boot-arg gpu=1: is this the phone, and is its GPU's firmware in the small image? Then the
+  * GPU is started and kept for the system to draw with, which is what
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -363,6 +363,7 @@
+ extern "C" bool hakios_display_scan_start(void);
+ extern "C" bool hakios_display_scan(uint32_t * frame, uint32_t * line);
+ extern "C" bool hakios_display_scan_video(void);
++extern "C" bool hakios_display_scan_tear(void);
+ static TUNABLE(uint32_t, gScan, "fb_scan", 1);
+ /* fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) */
+ static TUNABLE(uint32_t, gScanLeadUs, "fb_scan_lead", 2000);
+@@ -2038,7 +2039,8 @@
+ 			absolutetime_to_nanoseconds(period, &ns);
+ 			/* (a command-mode panel's readout takes half a refresh or so; a video panel's is the refresh but its blanking) */
+ 			if (ns < NSEC_PER_SEC / 130 || ns > NSEC_PER_SEC / 45 ||
+-			    gPanel.line_ticks * fPanelHeight >= (hakios_display_scan_video() ? period : period * 9 / 10)) {
++			    (!hakios_display_scan_tear() &&
++			     gPanel.line_ticks * fPanelHeight >= (hakios_display_scan_video() ? period : period * 9 / 10))) {
+ 				IOLog("MiniIOMobileFramebuffer: panel scan: implausible (%llu us a refresh, %llu us a readout): "
+ 				    "frames written at once\n", ns / 1000, micros(gPanel.line_ticks * fPanelHeight));
+ 				return;
