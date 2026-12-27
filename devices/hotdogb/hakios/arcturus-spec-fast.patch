@@ -10,7 +10,7 @@
  
  #ifdef ARCTURUS_ENGINE_MESA
  // Mesa's headers carry their own C++ guards (and templates behind them: no extern "C" around these) and are not clean
-@@ -553,14 +556,72 @@
+@@ -553,16 +556,58 @@
      return true;
  }
  
@@ -66,28 +66,14 @@
 +        tPhaseTimes.push_back({what, ms});
 +    }
      last = now;
-+}
-+
-+void phasesReset() { tPhaseTimes.clear(); }
-+
-+size_t lastPhases(char* out, size_t cap) {
-+    if (out == nullptr || cap == 0) return 0;
-+    size_t n = 0;
-+    out[0] = 0;
-+    for (const PhaseTime& p : tPhaseTimes) {
-+        const int w = std::snprintf(out + n, cap - n, "%s%s %.0f", n != 0 ? "; " : "", p.what, p.ms);
-+        if (w < 0 || (size_t)w >= cap - n) {
-+            out[n] = 0;
-+            break;
-+        }
-+        n += (size_t)w;
-+        if (n + 1 >= cap) break;
-+    }
-+    return n;
  }
  
++void phasesReset() { tPhaseTimes.clear(); }
++
  bool translate(const void* bitcode, size_t size, Translation& t, std::string* why, const FunctionConstants& supplied, const KnownBuffer* known = nullptr) {
-@@ -655,10 +716,17 @@
+     phase(nullptr);
+     t.mem = ralloc_context(nullptr);
+@@ -655,10 +700,17 @@
      // (called directly, not under NIR_PASS: a debug build validates the whole shader after each, and an uber shader
      // takes rounds of this. nir_copy_prop's own answer does not count: on CoreAnimation's uber shader it says it made
      // progress every time, 21 000 rounds and on)
@@ -105,7 +91,32 @@
      }
      // ...and the branches the folded values decide taken away at once, with what only they used: ir3's own passes
      // would do the same, but only after running over the whole uber shader first (ir3_finalize_nir, 494 of a
-@@ -2016,6 +2084,7 @@
+@@ -1504,6 +1556,24 @@
+ 
+ }  // namespace
+ 
++/* Where the last stage compile of this thread spent its time, "name ms; ..." (compiler.hpp: lastPhases).  Outside the
++ * anonymous namespace above: c_api.cpp calls it, and in the anonymous one the phone's link could not find it. */
++size_t lastPhases(char* out, size_t cap) {
++    if (out == nullptr || cap == 0) return 0;
++    size_t n = 0;
++    out[0] = 0;
++    for (const PhaseTime& p : tPhaseTimes) {
++        const int w = std::snprintf(out + n, cap - n, "%s%s %.0f", n != 0 ? "; " : "", p.what, p.ms);
++        if (w < 0 || (size_t)w >= cap - n) {
++            out[n] = 0;
++            break;
++        }
++        n += (size_t)w;
++        if (n + 1 >= cap) break;
++    }
++    return n;
++}
++
+ bool hasCompiler() { return theCompiler() != nullptr; }
+ 
+ std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants) {
+@@ -2016,6 +2086,7 @@
  
  std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
                                             const KnownBuffer* known, uint32_t fbSamples) {
