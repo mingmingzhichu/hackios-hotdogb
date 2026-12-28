@@ -73,25 +73,7 @@
  bool translate(const void* bitcode, size_t size, Translation& t, std::string* why, const FunctionConstants& supplied, const KnownBuffer* known = nullptr) {
      phase(nullptr);
      t.mem = ralloc_context(nullptr);
-@@ -655,10 +700,17 @@
-     // (called directly, not under NIR_PASS: a debug build validates the whole shader after each, and an uber shader
-     // takes rounds of this. nir_copy_prop's own answer does not count: on CoreAnimation's uber shader it says it made
-     // progress every time, 21 000 rounds and on)
-+    // (and the branches a round's folded values decide taken away at once -- boot-arg arcturus_fold_dce=0 to compare
-+    // without: the rounds after the first then work on what is left of an uber shader, not on all of it again)
-+    const bool foldDce = getenv("ARCTURUS_ENGINE_NO_FOLD_DCE") == nullptr && !bootArgSet("arcturus_fold_dce=0");
-     for (bool progress = known != nullptr; progress;) {
-         nir_copy_prop(t.nir);
-         progress = nir_opt_constant_folding(t.nir);
-         progress = nir_shader_intrinsics_pass(t.nir, foldKnownLoad, nir_metadata_control_flow, const_cast<KnownBuffer*>(known)) || progress;
-+        if (progress && foldDce) {
-+            const bool cut = nir_opt_dead_cf(t.nir);
-+            if (nir_opt_dce(t.nir) || cut) progress = true;
-+        }
-     }
-     // ...and the branches the folded values decide taken away at once, with what only they used: ir3's own passes
-     // would do the same, but only after running over the whole uber shader first (ir3_finalize_nir, 494 of a
-@@ -1504,6 +1556,24 @@
+@@ -1504,6 +1549,24 @@
  
  }  // namespace
  
@@ -116,7 +98,7 @@
  bool hasCompiler() { return theCompiler() != nullptr; }
  
  std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants) {
-@@ -2016,6 +2086,7 @@
+@@ -2016,6 +2079,7 @@
  
  std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
                                             const KnownBuffer* known, uint32_t fbSamples) {
