@@ -27,7 +27,7 @@
 +			 * still.  Only what moves is taken; what does not leaves the scan model off, as before.
 +			 */
 +			for (unsigned i = 0; i < 2 && !scan_tear; i++) {
-+				uint32_t b = disp_intf.base + at[i];
++				vm_offset_t b = disp_intf.base + at[i];
 +				uint32_t enable = rd(b + 0x284), config = rd(b + 0x288);
 +				uint32_t init = rd(b + 0x294), count = rd(b + 0x298);
 +
