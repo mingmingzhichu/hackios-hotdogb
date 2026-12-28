@@ -65,3 +65,8 @@ display-te.patch
 battery_model.patch
 # Thermal: begin holding the frequencies back at 75.0 C and clear at 68.0 C (was 70/62: the phone sits at 71-75 under load and lost 1-3 rows to the oscillation)
 thermal-75c.patch
+# Loader USB: a run-time reply the host stopped reading (a get_staged ends at its byte count and never takes the
+# OKAY after the data; a fastboot killed at its timeout leaves an IN too) stayed in the controller, the next send on
+# that endpoint was refused and the command channel answered nothing from then on (gpu17b: 16 s after the in-run
+# screenshot; the phone itself went on). Abort what a wait gave up on, and re-arm the endpoint.
+loader-usb-rearm.patch

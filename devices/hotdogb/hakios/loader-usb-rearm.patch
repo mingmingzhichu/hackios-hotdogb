@@ -1,0 +1,94 @@
+diff --git a/arch/arm64/boot/src/commands.c b/arch/arm64/boot/src/commands.c
+index 822400c..a9f666f 100644
+--- a/arch/arm64/boot/src/commands.c
++++ b/arch/arm64/boot/src/commands.c
+@@ -420,14 +420,26 @@ usb_poll_command(void)
+ 		return;         /* this run was not started over USB */
+ 	}
+ 	watch_stage(WATCH_USB_RX, 0);
+-	if (!usb_rx_queued && usb_connected && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
+-		usb_rx_queued = 1;
++	if (!usb_rx_queued && usb_connected) {
++		efi_status s = USB->send(USB_EP_OUT, 511, usb_rx_buf);
++
++		if (EFI_ERROR(s) && USB->abort_xfer != NULL) {
++			USB->abort_xfer(USB_EP_OUT);
++			s = USB->send(USB_EP_OUT, 511, usb_rx_buf);
++		}
++		if (!EFI_ERROR(s)) {
++			usb_rx_queued = 1;
++		}
+ 	}
+ 	watch_stage(WATCH_USB_EVENT, 0);
+ 	USB->handle_event(&msg, &size, &data);
+ 	if (msg == UsbDeviceEventDeviceStateChange) {
+ 		usb_connected = (data.device_state == UsbDeviceStateConnected);
+ 		usb_rx_queued = 0;
++		if (USB->abort_xfer != NULL) {
++			USB->abort_xfer(USB_EP_OUT);
++			USB->abort_xfer(USB_EP_IN);
++		}
+ 		return;
+ 	}
+ 	if (msg != UsbDeviceEventTransferNotification || data.transfer.endpoint_index != USB_EP_OUT) {
+diff --git a/arch/arm64/boot/src/usb.c b/arch/arm64/boot/src/usb.c
+index 8b353b4..1dc9ec5 100644
+--- a/arch/arm64/boot/src/usb.c
++++ b/arch/arm64/boot/src/usb.c
+@@ -122,8 +122,17 @@ usb_wait(uint8_t endpoint)
+ 			usb_connected = (data.device_state == UsbDeviceStateConnected);
+ 			return -1;
+ 		}
+-		/* with a kernel running, a host that went away must not keep this core from watching it */
++		/*
++		 * With a kernel running, a host that went away must not keep this core from watching it.
++		 * What it left in the controller goes too: an IN still active (a get_staged ends at its
++		 * byte count and never reads the OKAY after the data; a fastboot killed at its timeout
++		 * leaves one too) makes the controller refuse the next send on that endpoint, and then
++		 * the command channel answers nothing while the phone goes on.
++		 */
+ 		if (running_live != NULL && READ_SYSREG(CNTVCT_EL0) - began > 3 * freq) {
++			if (USB->abort_xfer != NULL) {
++				USB->abort_xfer(endpoint);
++			}
+ 			return -1;
+ 		}
+ 		if (msg == UsbDeviceEventTransferNotification && data.transfer.endpoint_index == endpoint) {
+@@ -146,8 +155,16 @@ usb_rx(uint8_t *buf, uint64_t len)
+ {
+ 	if (usb_rx_queued) {
+ 		usb_rx_queued = 0;      /* (every command is received the same way, into the same buffer) */
+-	} else if (EFI_ERROR(USB->send(USB_EP_OUT, len, buf))) {
+-		return -1;
++	} else {
++		efi_status s = USB->send(USB_EP_OUT, len, buf);
++
++		if (EFI_ERROR(s) && USB->abort_xfer != NULL) {
++			USB->abort_xfer(USB_EP_OUT);
++			s = USB->send(USB_EP_OUT, len, buf);
++		}
++		if (EFI_ERROR(s)) {
++			return -1;
++		}
+ 	}
+ 	return usb_wait(USB_EP_OUT);
+ }
+@@ -158,8 +175,16 @@ usb_tx(const uint8_t *data, uint64_t len)
+ 	if (data != usb_tx_buf) {
+ 		memcpy(usb_tx_buf, data, len);
+ 	}
+-	if (EFI_ERROR(USB->send(USB_EP_IN, len, usb_tx_buf))) {
+-		return -1;
++	{
++		efi_status s = USB->send(USB_EP_IN, len, usb_tx_buf);
++
++		if (EFI_ERROR(s) && USB->abort_xfer != NULL) {
++			USB->abort_xfer(USB_EP_IN);
++			s = USB->send(USB_EP_IN, len, usb_tx_buf);
++		}
++		if (EFI_ERROR(s)) {
++			return -1;
++		}
+ 	}
+ 	return usb_wait(USB_EP_IN);
+ }
