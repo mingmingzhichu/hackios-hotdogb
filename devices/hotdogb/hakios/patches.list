@@ -43,7 +43,7 @@ arcturus-gmem-blur.patch
 arcturus-fs64.patch
 # Arcturus Engine: 6 compile lanes and 24 pending specializations (icon churn was stalling commits waiting for a slot; an experiment)
 arcturus-spec-more.patch
-# Arcturus Engine: say each compile phase's ms in the specialise line (arcturus_phases=1); the fold-loop DCE tried here is reverted until it has been run on the CI/icon ubershaders (gpu17 froze with it in)
+# Arcturus Engine: fold a uber shader's dead branches while the known buffer folds (arcturus_fold_dce=0 off), and say each compile phase's ms in the specialise line (arcturus_phases=1)
 arcturus-spec-fast.patch
 # Window server: CA_HEARTBEAT_RATE from the panel's refresh (90 Hz) so CoreAnimation tells apps more than 60 (upstream #40)
 inject-heartbeat.patch
@@ -61,6 +61,8 @@ display_cmd_mode.patch
 display-intf-probe.patch
 # Display TE: fb_te=1 asks the panel for its tearing-effect line (DCS 0x35) and has every transfer wait for its edge (stock and mainline do this; off by default)
 display-te.patch
+# Display scan: where the frame counters stand still (hotdogb), the tear check's count (+0x298, less INIT +0x294) follows the panel's readout phase, as raphael's fb_scan reads it (fb_te=1 gives it its TE edges)
+display-tear-scan.patch
 # Battery: per-board gauge model from board.dts battery { } (cell resistance, how far the gauge may differ): hotdogb cell and gauge
 battery_model.patch
 # Thermal: begin holding the frequencies back at 75.0 C and clear at 68.0 C (was 70/62: the phone sits at 71-75 under load and lost 1-3 rows to the oscillation)
