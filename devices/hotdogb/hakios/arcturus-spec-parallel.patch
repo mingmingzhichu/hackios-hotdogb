@@ -1,0 +1,75 @@
+--- a/graphics/arcturus/src/compiler.cpp
++++ b/graphics/arcturus/src/compiler.cpp
+@@ -410,33 +410,53 @@
+ 
+ // T a clone of KEY's kept NIR, true; or false, and KEY marked as this thread's to translate (doneTranslating after).
+ // A thread that asks while another translates KEY waits for that one: the first specialisations of a module came three
+-// at a time, one to each queue of the plug-in, and each translated the whole uber shader (3.6 to 9.6 s on the phone)
++// at a time, one to each queue of the plug-in, and each translated the whole uber shader (3.6 to 9.6 s on the phone).
++// The clone is made with the lock released: a kept NIR is never written once kept, and under the lock the queues
++// specialised one after another -- an uber shader's clone, ~0.8 s of the phone's time each, kept 6 queues busy on what
++// was one queue's work (the 43 s warm-up, and 11 fps on the uber while the window server's variants compiled)
+ bool translatedAgain(uint64_t key, Translation& t) {
+-    std::unique_lock<std::mutex> g(gKeptLock);
+-    for (;;) {
+-        for (const KeptTranslation& k : gKept) {
+-            if (k.key != key) continue;
+-            t.nir = nir_shader_clone(t.mem, k.nir);
+-            t.nir->options = ir3_get_compiler_options(theCompiler());   // (this thread's compiler's: the kept one's may be gone)
+-            t.info = k.info;
+-            return true;
++    nir_shader* kept = nullptr;
++    air_shader_info info{};
++
++    {
++        std::unique_lock<std::mutex> g(gKeptLock);
++
++        for (;;) {
++            for (const KeptTranslation& k : gKept) {
++                if (k.key == key) {
++                    kept = k.nir;
++                    info = k.info;
++                    break;
++                }
++            }
++            if (kept != nullptr) break;
++            if (std::find(gTranslating.begin(), gTranslating.end(), key) == gTranslating.end()) {
++                gTranslating.push_back(key);
++                return false;
++            }
++            gKeptChanged.wait(g);
+         }
+-        if (std::find(gTranslating.begin(), gTranslating.end(), key) == gTranslating.end()) break;
+-        gKeptChanged.wait(g);
+     }
+-    gTranslating.push_back(key);
+-    return false;
++    t.nir = nir_shader_clone(t.mem, kept);
++    t.nir->options = ir3_get_compiler_options(theCompiler());   // (this thread's compiler's: the kept one's may be gone)
++    t.info = info;
++    return true;
+ }
+ 
+ // KEY's translation by this thread over: T's NIR (made under its own context, with its info) kept, and T given a
+ // clone, when there is room (false otherwise: the context is then T's to free); the threads waiting for it woken
+ bool doneTranslating(uint64_t key, Translation* t) {
+-    std::lock_guard<std::mutex> g(gKeptLock);
+-    gTranslating.erase(std::remove(gTranslating.begin(), gTranslating.end(), key), gTranslating.end());
+-    gKeptChanged.notify_all();
+-    if (t == nullptr || gKept.size() >= kKeptTranslations) return false;
+-    gKept.push_back(KeptTranslation{key, t->nir, t->info});
+-    t->nir = nir_shader_clone(t->mem, gKept.back().nir);
++    nir_shader* kept = nullptr;
++
++    {
++        std::lock_guard<std::mutex> g(gKeptLock);
++        gTranslating.erase(std::remove(gTranslating.begin(), gTranslating.end(), key), gTranslating.end());
++        gKeptChanged.notify_all();
++        if (t == nullptr || gKept.size() >= kKeptTranslations) return false;
++        gKept.push_back(KeptTranslation{key, t->nir, t->info});
++        kept = gKept.back().nir;   // (the context it lives in is kept for good; the clone is made outside the lock)
++    }
++    t->nir = nir_shader_clone(t->mem, kept);
+     return true;
+ }
+ 

@@ -43,6 +43,9 @@ arcturus-gmem-blur.patch
 arcturus-fs64.patch
 # Arcturus Engine: 6 compile lanes and 24 pending specializations (icon churn was stalling commits waiting for a slot; an experiment)
 arcturus-spec-more.patch
+# Arcturus Engine: clone a kept uber translation outside gKeptLock (six queues serialised their ~0.8 s clone; the
+# 43 s warm-up and the 11 fps uber-draw minutes while variants compiled)
+arcturus-spec-parallel.patch
 # Arcturus Engine: fold a uber shader's dead branches while the known buffer folds (arcturus_fold_dce=0 off), and say each compile phase's ms in the specialise line (arcturus_phases=1)
 arcturus-spec-fast.patch
 # Window server: CA_HEARTBEAT_RATE from the panel's refresh (90 Hz) so CoreAnimation tells apps more than 60 (upstream #40)
@@ -65,8 +68,10 @@ display-te.patch
 display-tear-scan.patch
 # Battery: per-board gauge model from board.dts battery { } (cell resistance, how far the gauge may differ): hotdogb cell and gauge
 battery_model.patch
-# Thermal: begin holding the frequencies back at 75.0 C and clear at 68.0 C (was 70/62: the phone sits at 71-75 under load and lost 1-3 rows to the oscillation)
-thermal-75c.patch
+# Thermal: begin holding the frequencies back at 90.0 C, clear at 82.0 C, critical 100.0 C (was 70/62/95, then
+# 75/68/95: at 68-80 C the phone sat throttled 1-5 of 17 rows -- nabu's SM8150 runs 90/82/100 and its big cores
+# idle at 74-90 C; gpu20 with 90/82/100 held 1-3 rows at 91-95 C and 0 at 81 C)
+thermal-90c.patch
 # Loader USB: a run-time reply the host stopped reading (a get_staged ends at its byte count and never takes the
 # OKAY after the data; a fastboot killed at its timeout leaves an IN too) stayed in the controller, the next send on
 # that endpoint was refused and the command channel answered nothing from then on (gpu17b: 16 s after the in-run
