@@ -1,0 +1,483 @@
+--- a/drivers/board/adreno.c
++++ b/drivers/board/adreno.c
+@@ -2328,7 +2328,7 @@
+ 
+ /* Send a message whose first word is yet to be made and wait for the GMU's verdict on it. */
+ static bool
+-hfi_send(const char *what, uint32_t id, uint32_t *message, uint32_t words)
++hfi_send_message(const char *what, uint32_t id, uint32_t *message, uint32_t words, bool runtime)
+ {
+ 	volatile struct hfi_queue *queue = &hfi->queue[0];
+ 	volatile uint32_t *data = (volatile uint32_t *)((vm_offset_t)hfi + HFI_QUEUE_AT(0));
+@@ -2336,9 +2336,11 @@
+ 	bool answered = false;
+ 
+ 	message[0] = id | words << 8 | number << 20;
+-	printf("adreno: %u: about to send the GMU %s: message %u, %u words, number %u\n", step, what, id, words, number);
+-	snprintf(last_write, sizeof(last_write), "step %u sent the GMU message %u (%s)", step, id, what);
+-	hold(true);
++	if (!runtime) {
++		printf("adreno: %u: about to send the GMU %s: message %u, %u words, number %u\n", step, what, id, words, number);
++		snprintf(last_write, sizeof(last_write), "step %u sent the GMU message %u (%s)", step, id, what);
++		hold(true);
++	}
+ 	for (uint32_t i = 0; i < (words + 3) / 4 * 4; i++) {
+ 		data[at] = i < words ? message[i] : 0xfafafafa;
+ 		at = (at + 1) % HFI_QUEUE_WORDS;
+@@ -2346,8 +2348,8 @@
+ 	queue->write = at;
+ 	hakios_barrier();
+ 	wr(gmu.base + GMU_HOST2GMU_INTR_SET, 1);
+-	for (int i = 0; i < 10000 && !answered; i++) {
+-		sleep_us(100);
++	for (int i = 0; i < (runtime ? 200 : 10000) && !answered; i++) {
++		sleep_us(runtime ? 10 : 100);
+ 		waiting = rd(gmu.base + GMU_GMU2HOST_INTR_INFO);
+ 		if (waiting & 1) {
+ 			wr(gmu.base + GMU_GMU2HOST_INTR_CLR, 1);
+@@ -2358,6 +2360,9 @@
+ 		}
+ 	}
+ 	hfi_receive(2, ~0u, &waiting);
++	if (runtime) {
++		return answered && verdict == 0;
++	}
+ 	if (!answered || verdict != 0) {
+ 		printf("adreno: %u: the GMU %s (%#x) to %s; fw_init_result %#x, gmu2host_intr_info %#x\n", step,
+ 		    answered ? "says no" : "does not answer", verdict, what, rd(gmu.base + GMU_CM3_FW_INIT_RESULT),
+@@ -2373,6 +2378,12 @@
+ 	return true;
+ }
+ 
++static bool
++hfi_send(const char *what, uint32_t id, uint32_t *message, uint32_t words)
++{
++	return hfi_send_message(what, id, message, words, false);
++}
++
+ /*
+  * A vote for a level of a supply: the level, its place in RPMh's list for the rail, and the place
+  * of the level the memories' rail must have with it (vendor's setup_volt_dependency_tbl).
+@@ -2405,6 +2416,9 @@
+ #define GMU_CORE_GRANTED        (1u << 31)      /* of gmu2host_intr_info */
+ 
+ static uint32_t core_khz;               /* the 3D core's speed, as asked of the GMU */
++static uint32_t core_level;             /* the speed level the board asks for before DCVS */
++static uint32_t gpu_vote_khz;           /* the speed voted last (runtime DCVS; 0: none) */
++static uint32_t gpu_dcvs;               /* boot-arg adreno_dcvs=1: runtime HFI votes between the levels */
+ 
+ /*
+  * What the vendor's driver sends at this point (a6xx_hfi_start; Linux the same with fewer
+@@ -2438,7 +2452,7 @@
+ 		return false;
+ 	}
+ 	perf.gpu_levels = gpu_profile->speed_count;
+-	vote[2] = gpu_profile->default_speed;
++	core_level = vote[2] = gpu_profile->default_speed;
+ 	for (unsigned i = 0; i < perf.gpu_levels; i++) {
+ 		perf.gpu[i].khz = speeds[i].khz;
+ 		perf.gpu[i].acd = 0xffffffff;           /* no adaptive clocking */
+@@ -2475,10 +2489,17 @@
+ 	}
+ 
+ 	if (PE_parse_boot_argn("adreno_speed", &speed, sizeof(speed)) && speed >= 1 && speed < perf.gpu_levels) {
+-		vote[2] = speed;
++		core_level = vote[2] = speed;
++	}
++	if (PE_parse_boot_argn("adreno_dcvs", &gpu_dcvs, sizeof(gpu_dcvs)) && gpu_dcvs != 0 && perf.gpu_levels > 2) {
++		vote[2] = perf.gpu_levels - 1;
++		gpu_vote_khz = speeds[vote[2]].khz;
++	} else {
++		gpu_dcvs = 0;
+ 	}
+ 	core_khz = speeds[vote[2]].khz;
+-	printf("adreno: %u: the speed wanted: %u MHz\n", step, core_khz / 1000);
++	printf("adreno: %u: the speed wanted: %u MHz%s\n", step, core_khz / 1000,
++	    gpu_dcvs ? " (runtime DCVS on: top speed at boot, votes follow the work)" : "");
+ 	announce("send the GMU its tables (speeds and supply levels, bus votes), \"start\", and the speed wanted; "
+ 	    "from here on it casts votes in RPMh by itself");
+ 	if (!hfi_send("the table of speeds", HFI_PERF_TABLE, &perf.header, sizeof(perf) / 4) ||
+@@ -3525,6 +3546,15 @@
+ static uint32_t gpu_timed_by[7];        /* ... how many of them under 0.1, 0.25, 0.5, 1, 2, 4 ms, and longer */
+ static uint32_t gpu_exact = 1;          /* boot-arg gpu_exact=0: the core does not wait to be idle before it notes the time */
+ static uint32_t gpu_recover;            /* boot-arg gpu_recover=1: a core that has stopped answering is reset and given work again */
++static bool gpu_dcvs_boost_needed;
++static bool gpu_dcvs_touched;
++static uint64_t gpu_dcvs_deadline;
++static uint64_t gpu_dcvs_busy;
++static uint64_t gpu_dcvs_peak;
++static uint64_t gpu_dcvs_window_at;
++static uint32_t gpu_dcvs_level;
++static uint32_t gpu_dcvs_down_windows;
++#define GPU_DCVS_IDLE_MS        3000            /* without a submission this long, the vote drops to the lowest level */
+ static uint32_t gpu_recoveries;         /* ... and how many times that has been done in this run */
+ uint32_t gpu_log;                       /* boot-arg gpu_log=1: a line for every submission and the time the core spent on it */
+ extern void hakios_tl(const char *format, ...) __printflike(1, 2);
+@@ -3623,6 +3653,7 @@
+ 		uint32_t waited = 0;
+ 
+ 		gpu_kept = false;                       /* (nothing more is taken) */
++		__atomic_store_n(&gpu_vote_khz, 0, __ATOMIC_RELAXED);
+ 		quiet = false;
+ 		/*
+ 		 * What the core has been given, it finishes first: told to slumber in the middle of a
+@@ -3993,6 +4024,10 @@
+ 			gpu_timed_by[by]++;
+ 			gpu_ticks += ticks;
+ 			gpu_timed_count++;
++			gpu_dcvs_busy += ticks;
++			if (ticks > gpu_dcvs_peak) {
++				gpu_dcvs_peak = ticks;
++			}
+ 		}
+ 	}
+ }
+@@ -4013,6 +4048,209 @@
+ 	gpu_timed_count = 0;
+ }
+ 
++
++/* ----------------------------------------------------------------------------------------------
++ * Runtime DCVS (boot-arg adreno_dcvs=1): the 3D core's performance counter times each submission
++ * (gpu_times), and a vote to the GMU raises or lowers the speed among the board's levels by what
++ * the last windows did (adreno_dcvs_next_level). After GPU_DCVS_IDLE_MS without a submission the
++ * vote drops to the lowest level the thermal ceiling allows; a touch or the next submission
++ * brings the top back. The idle callout is iokit/BoardGPU.cpp's (HakiosGPUArmIdle).
++ * -------------------------------------------------------------------------------------------- */
++#define ADRENO_DCVS_WINDOW_NS       100000000ull
++#define ADRENO_DCVS_UP_WINDOW_NS    16000000ull
++#define ADRENO_DCVS_TARGET_PERCENT  60u
++#define ADRENO_DCVS_FRAME_NS        4500000ull
++#define ADRENO_DCVS_CALM_FRAME_NS   10000000ull
++#define ADRENO_DCVS_DOWN_WINDOWS    3u
++#define GPU_TOUCH_RECENT_MS         3000
++
++extern uint32_t hakios_thermal_step(uint32_t *of);
++extern uint64_t hakios_touch_last;
++extern void HakiosGPUArmIdle(uint64_t deadline);
++extern void HakiosGPUWakeIdle(void);
++
++static uint32_t
++adreno_dcvs_next_level(uint32_t current, uint32_t ceiling, const uint32_t *speeds_khz,
++    uint64_t elapsed_ns, uint64_t busy_ticks, uint64_t peak_ticks, uint64_t frame_ns, uint32_t *down_windows, bool *reset_window)
++{
++	const uint64_t peak_ns = peak_ticks * 625 / 12;
++	if (current > ceiling) {
++		*down_windows = 0;
++		*reset_window = true;
++		return ceiling;
++	}
++	if (elapsed_ns < ADRENO_DCVS_WINDOW_NS) {
++		const uint64_t work = (busy_ticks * 625 / 12) * speeds_khz[current];
++		const uint64_t frame = peak_ns * speeds_khz[current];
++		uint32_t level = current;
++		while (level < ceiling && (frame > frame_ns * speeds_khz[level] ||
++		    (elapsed_ns >= ADRENO_DCVS_UP_WINDOW_NS &&
++		    work * 100 > ADRENO_DCVS_TARGET_PERCENT * elapsed_ns * speeds_khz[level]))) {
++			level++;
++		}
++		*reset_window = level != current;
++		if (*reset_window) {
++			*down_windows = 0;
++		}
++		return level;
++	}
++	const uint64_t work = (busy_ticks * 625 / 12) * speeds_khz[current];
++	const uint64_t frame = peak_ns * speeds_khz[current];
++	uint32_t level = 1;
++	while (level < ceiling && (work * 100 > ADRENO_DCVS_TARGET_PERCENT * elapsed_ns * speeds_khz[level] ||
++	    frame > frame_ns * speeds_khz[level])) {
++		level++;
++	}
++	*reset_window = true;
++	if (level >= current) {
++		*down_windows = 0;
++		return level;
++	}
++	if (++(*down_windows) < ADRENO_DCVS_DOWN_WINDOWS) {
++		return current;
++	}
++	*down_windows = 0;
++	return current - 1;
++}
++
++static uint64_t
++gpu_dcvs_idle_ticks(void)
++{
++	uint64_t ticks;
++
++	nanoseconds_to_absolutetime((uint64_t)GPU_DCVS_IDLE_MS * NSEC_PER_MSEC, &ticks);
++	return ticks;
++}
++
++static void
++gpu_dcvs_vote(uint32_t level)
++{
++	uint32_t vote[4] = { 0, 1, level, HFI_NO_INDEX };
++
++	__atomic_store_n(&gpu_vote_khz, gpu_profile->speeds[level].khz, __ATOMIC_RELAXED);
++	if (!hfi_send_message("DCVS", HFI_GX_BW_PERF_VOTE, vote, 4, true)) {
++		printf("adreno: runtime DCVS vote for level %u failed; idle voting disabled\n", level);
++		gpu_dcvs = 0;
++	}
++}
++
++static uint32_t
++gpu_dcvs_ceiling(void)
++{
++	const uint32_t top = gpu_profile->speed_count - 1;
++	uint32_t most = 0;
++	const uint32_t step = hakios_thermal_step(&most);
++	const uint32_t spared = most / 2;
++
++	if (step <= spared || most == 0) {
++		return top;
++	}
++	const uint32_t down = ((step - spared) * (top - 1) + (most - spared) - 1) / (most - spared);
++	return down >= top - 1 ? 1 : top - down;
++}
++
++static bool
++gpu_dcvs_touch_recent(void)
++{
++	static uint64_t window;
++	const uint64_t last = __atomic_load_n(&hakios_touch_last, __ATOMIC_RELAXED), now = mach_absolute_time();
++
++	if (window == 0) {
++		nanoseconds_to_absolutetime((uint64_t)GPU_TOUCH_RECENT_MS * NSEC_PER_MSEC, &window);
++	}
++	return last != 0 && (now < last || now - last < window);
++}
++
++static uint32_t
++gpu_dcvs_restart_level(void)
++{
++	const uint32_t ceiling = gpu_dcvs_ceiling();
++
++	return gpu_dcvs_touch_recent() || gpu_dcvs_level == 0 ? ceiling : MIN(gpu_dcvs_level, ceiling);
++}
++
++static void
++gpu_dcvs_retune(void)
++{
++	const uint64_t now = mach_absolute_time();
++	uint64_t elapsed_ns;
++	uint32_t speeds_khz[8];
++	bool reset = false;
++
++	if (gpu_dcvs_window_at == 0) {
++		gpu_times();
++		gpu_dcvs_window_at = now;
++		gpu_dcvs_busy = 0;
++		gpu_dcvs_peak = 0;
++		gpu_dcvs_down_windows = 0;
++		return;
++	}
++	absolutetime_to_nanoseconds(now - gpu_dcvs_window_at, &elapsed_ns);
++	const uint32_t ceiling = gpu_dcvs_ceiling();
++	if (elapsed_ns < ADRENO_DCVS_WINDOW_NS && gpu_dcvs_level == ceiling) {
++		return;
++	}
++	gpu_times();
++	for (uint32_t i = 0; i < gpu_profile->speed_count && i < 8; i++) {
++		speeds_khz[i] = gpu_profile->speeds[i].khz;
++	}
++	uint32_t level = adreno_dcvs_next_level(gpu_dcvs_level, ceiling, speeds_khz, elapsed_ns, gpu_dcvs_busy, gpu_dcvs_peak,
++	    gpu_dcvs_touch_recent() ? ADRENO_DCVS_FRAME_NS : ADRENO_DCVS_CALM_FRAME_NS, &gpu_dcvs_down_windows, &reset);
++	if (reset) {
++		gpu_dcvs_window_at = now;
++		gpu_dcvs_busy = 0;
++		gpu_dcvs_peak = 0;
++	}
++	if (level != gpu_dcvs_level) {
++		gpu_dcvs_level = level;
++		gpu_dcvs_vote(level);
++	}
++}
++
++/* Tell the callout when to check again, or return zero when it can go away. */
++uint64_t
++hakios_gpu_dcvs_idle(void)
++{
++	if (__atomic_exchange_n(&gpu_dcvs_touched, false, __ATOMIC_ACQ_REL) && gpu_kept && gpu_dcvs && gpu_dcvs_boost_needed) {
++		gpu_dcvs_level = gpu_dcvs_ceiling();
++		gpu_dcvs_vote(gpu_dcvs_level);
++		gpu_dcvs_window_at = 0;
++		gpu_dcvs_down_windows = 0;
++		gpu_dcvs_boost_needed = false;
++		gpu_dcvs_deadline = mach_absolute_time() + gpu_dcvs_idle_ticks();
++		return gpu_dcvs_deadline;
++	}
++	if (!gpu_kept || !gpu_dcvs || gpu_dcvs_boost_needed) {
++		return 0;
++	}
++	if (mach_absolute_time() < gpu_dcvs_deadline) {
++		return gpu_dcvs_deadline;
++	}
++	if (!hakios_gpu_done(gpu_fence) || (rd(gpu.base + RBBM_STATUS) & ~1u)) {
++		gpu_dcvs_deadline = mach_absolute_time() + gpu_dcvs_idle_ticks();
++		return gpu_dcvs_deadline;
++	}
++
++	gpu_dcvs_boost_needed = true;
++	gpu_dcvs_vote(1);
++	return 0;
++}
++
++void
++hakios_gpu_dcvs_wake(void)
++{
++	if (gpu_dcvs && gpu_dcvs_boost_needed) {
++		__atomic_store_n(&gpu_dcvs_touched, true, __ATOMIC_RELEASE);
++		HakiosGPUWakeIdle();
++	}
++}
++
++uint64_t
++hakios_gpu_dcvs_deadline(void)
++{
++	return gpu_kept && gpu_dcvs ? gpu_dcvs_deadline : 0;
++}
++
+ /*
+  * Whether the 3D core's half (GX) has power and its clock, by the GMU's word for it (the CX half, ours for the whole run):
+  * Linux's a6xx_gmu_gx_is_on(). A register of the 3D core read or written while GX has neither is a bus access nobody
+@@ -4092,6 +4330,22 @@
+ 	if (room < wanted) {
+ 		return 0;
+ 	}
++	bool rearm = gpu_dcvs_boost_needed;
++	if (rearm) {
++		if (gpu_dcvs) {
++			gpu_dcvs_level = gpu_dcvs_restart_level();
++			gpu_dcvs_vote(gpu_dcvs_level);
++			gpu_dcvs_window_at = 0;
++			gpu_dcvs_down_windows = 0;
++		}
++		gpu_dcvs_boost_needed = false;
++	}
++	if (gpu_dcvs) {
++		gpu_dcvs_deadline = mach_absolute_time() + gpu_dcvs_idle_ticks();
++		if (!rearm) {
++			gpu_dcvs_retune();
++		}
++	}
+ 	gpu_times();
+ 	if (++gpu_fence == 0) {
+ 		gpu_fence = 1;
+@@ -4118,6 +4372,9 @@
+ 	ring(0);
+ 	ring(gpu_fence);
+ 	ring_send();
++	if (gpu_dcvs && rearm) {
++		HakiosGPUArmIdle(gpu_dcvs_deadline);
++	}
+ 	return gpu_fence;
+ }
+ 
+@@ -4948,6 +5205,15 @@
+ 			PE_parse_boot_argn("gpu_recover", &gpu_recover, sizeof(gpu_recover));
+ 			/* before any client exists: gpu_address_span() must not change under a live buffer */
+ 			PE_parse_boot_argn("gpu_va", &gpu_va, sizeof(gpu_va));
++			if (gpu_dcvs && gpu_profile != NULL) {
++				if (core_level <= 1) {
++					gpu_dcvs = 0;
++				}
++				gpu_dcvs_level = gpu_profile->speed_count - 1;
++				gpu_dcvs_deadline = mach_absolute_time() + gpu_dcvs_idle_ticks();
++				printf("adreno: DCVS on: %u levels, %u MHz at the top, idle vote after %u ms\n",
++				    gpu_profile->speed_count - 1, gpu_profile->speeds[gpu_dcvs_level].khz / 1000, GPU_DCVS_IDLE_MS);
++			}
+ 			gpu_kept = true;
+ 			quiet = true;
+ 			printf("adreno: THE GPU STAYS ON for the system to draw with: the service HakiosGPU\n");
+--- a/drivers/iokit/BoardGPU.cpp
++++ b/drivers/iokit/BoardGPU.cpp
+@@ -258,6 +258,40 @@
+ #define GPU_PUSH_AGAIN_MS       16              /* a surface is pushed out of the cache again for a submission this long after the last (4 ms was 8 MB a submission, 2.4 GB/s on the home screen; 100 ms left a writer that does not say so stale for a tenth of a second, black or old blocks that flicker: one frame) */
+ 
+ static IOLock * gGPULock;                       /* around everything that is the GPU's (hakios_gpu_...) */
++
++extern "C" uint64_t hakios_gpu_dcvs_deadline(void);
++extern "C" uint64_t hakios_gpu_dcvs_idle(void);
++extern "C" void HakiosGPUArmIdle(uint64_t deadline);
++extern "C" void HakiosGPUWakeIdle(void);
++
++static thread_call_t gGPUIdleCall;
++
++/* Called with gGPULock held, also from the delayed worker. */
++extern "C" void
++HakiosGPUArmIdle(uint64_t deadline)
++{
++	if (gGPUIdleCall != NULL && deadline != 0) {
++		thread_call_enter_delayed(gGPUIdleCall, deadline);
++	}
++}
++
++extern "C" void
++HakiosGPUWakeIdle(void)
++{
++	thread_call_t call = __atomic_load_n(&gGPUIdleCall, __ATOMIC_ACQUIRE);
++
++	if (call != NULL) {
++		thread_call_enter(call);
++	}
++}
++
++static void
++gpuIdle(thread_call_param_t unused0 __unused, thread_call_param_t unused1 __unused)
++{
++	IOLockLock(gGPULock);
++	HakiosGPUArmIdle(hakios_gpu_dcvs_idle());
++	IOLockUnlock(gGPULock);
++}
+ static bool gGPUReported;
+ static bool gGPUCached;                         /* boot-arg gpu_cached=1 */
+ /*
+@@ -561,6 +595,10 @@
+ 	hakios_cputop_start();                         /* (boot-arg cputop=S: who the CPUs work for; bsd/dev/board/cputop.c) */
+ 	gGPUFairMs = MIN(gGPUFairMs, 500u);             /* (a wait of a second is taken for a GPU that has stopped: gpuWait) */
+ 	gGPULock = IOLockAlloc();
++	const uint64_t idleDeadline = hakios_gpu_dcvs_deadline();
++	if (idleDeadline != 0) {
++		__atomic_store_n(&gGPUIdleCall, thread_call_allocate(gpuIdle, NULL), __ATOMIC_RELEASE);
++	}
+ 	spareStart();
+ 	gpu = OSTypeAlloc(HakiosGPU);
+ 	if (gpu == NULL || provider == NULL || !gpu->init() || !gpu->attach(provider)) {
+@@ -573,6 +611,9 @@
+ 		IOLog("HakiosGPU: the service did not start\n");
+ 	}
+ 	gpu->release();
++	IOLockLock(gGPULock);
++	HakiosGPUArmIdle(hakios_gpu_dcvs_deadline());
++	IOLockUnlock(gGPULock);
+ }
+ 
+ /* The run is ending (board/adreno.c): nobody is in the middle of anything when the GPU goes. */
+@@ -580,6 +621,9 @@
+ HakiosGPUStop(void)
+ {
+ 	IOLockLock(gGPULock);
++	if (gGPUIdleCall != NULL) {
++		thread_call_cancel(gGPUIdleCall);
++	}
+ 	hakios_gpu_stop();
+ 	IOLockUnlock(gGPULock);
+ }
+--- a/drivers/board/input.c
++++ b/drivers/board/input.c
+@@ -208,10 +208,13 @@
+ /* when a finger last touched the screen, in absolute time */
+ uint64_t hakios_touch_last;
+ 
++extern void hakios_gpu_dcvs_wake(void);         /* board/adreno.c */
++
+ void
+ hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
+ {
+ 	hakios_touch_last = mach_absolute_time();
++	hakios_gpu_dcvs_wake();         /* a touch brings the GPU's idle vote back to the top (board/adreno.c) */
+ 	touch_post(type, finger, x, y, true);
+ }
+ 

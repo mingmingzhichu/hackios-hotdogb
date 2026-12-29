@@ -77,3 +77,7 @@ thermal-90c.patch
 # that endpoint was refused and the command channel answered nothing from then on (gpu17b: 16 s after the in-run
 # screenshot; the phone itself went on). Abort what a wait gave up on, and re-arm the endpoint.
 loader-usb-rearm.patch
+# GPU runtime DCVS: boot-arg adreno_dcvs=1 votes the 3D core speed between the board's levels by what the
+# last submissions did (the CMU busy counter) and drops to the lowest level after 3 s idle; a touch or the
+# next submission brings the top back, the thermal step caps the ceiling (from nabu's adreno.c).
+adreno-dcvs.patch
