@@ -1,0 +1,30 @@
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -408,7 +408,26 @@
+ 	gPanel.start = now - (uint64_t) line * gPanel.line_ticks;
+ 	gPanel.frame = frame;
+ 	if (frame - gPanel.ref_frame >= 240) {   /* four seconds and more: the period, to a part in 10^5 */
+-		gPanel.period = (gPanel.start - gPanel.ref_start) / (frame - gPanel.ref_frame);
++		uint64_t period = (gPanel.start - gPanel.ref_start) / (frame - gPanel.ref_frame), ns;
++
++		absolutetime_to_nanoseconds(period, &ns);
++		/*
++		 * The tear check's count wrapped on something that is not a readout: at 90 Hz with fb_te=1 the
++		 * block runs on as a 16-bit line count, wrapping every 65536 lines (about 303 ms) rather than at
++		 * every TE; the wraps then pass for frames every ~300 ms. A period outside 45..130 Hz is no
++		 * refresh at all: drop the model instead of pacing every frame to it (the 3 frames/s of gpu27,
++		 * 300 ms of each frame in the driver) and let refreshHz() time the display again.
++		 */
++		if (ns < NSEC_PER_SEC / 130 || ns > NSEC_PER_SEC / 45) {
++			IOLog("MiniIOMobileFramebuffer: panel scan: the readouts no longer keep a 45 to 130 Hz period "
++			    "(%llu us over %u frames): the scan model is dropped, frames written at once\n",
++			    ns / 1000, frame - gPanel.ref_frame);
++			gPanel.ok = false;
++			return;
++		}
++		gPanel.period = period;
++		gPanel.ref_start = gPanel.start;
++		gPanel.ref_frame = frame;
+ 	}
+ }
+ 

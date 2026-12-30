@@ -66,6 +66,10 @@ display-intf-probe.patch
 display-te.patch
 # Display scan: where the frame counters stand still (hotdogb), the tear check's count (+0x298, less INIT +0x294) follows the panel's readout phase, as raphael's fb_scan reads it (fb_te=1 gives it its TE edges)
 display-tear-scan.patch
+# Display scan: the tear check's count wraps on lines, not readouts, once the panel runs at 90 Hz with fb_te=1 (about 303 ms
+# a wrap); the model took those wraps for refreshes and paced every frame to ~300 ms (gpu27: 3 frames/s, 300 ms a frame in
+# the driver, GPU 1%). A period outside 45..130 Hz drops the scan model and lets refreshHz() time the display again.
+display-scan-period.patch
 # Battery: per-board gauge model from board.dts battery { } (cell resistance, how far the gauge may differ): hotdogb cell and gauge
 battery_model.patch
 # Thermal: begin holding the frequencies back at 90.0 C, clear at 82.0 C, critical 100.0 C (was 70/62/95, then
