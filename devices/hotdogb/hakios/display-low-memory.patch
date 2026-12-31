@@ -8,7 +8,7 @@
  #include <IOKit/IOLocks.h>
  #include <IOKit/IOKitKeys.h>
  #include <IOKit/IOMemoryDescriptor.h>
-@@ -272,11 +273,105 @@
+@@ -272,12 +273,129 @@ surfaceMemoryClear(thread_call_param_t unused0 __unused, thread_call_param_t unu
  static uint32_t gScanoutWidth, gScanoutHeight;
  static IOLock * gScanoutLock;
  static struct {
@@ -20,7 +20,7 @@
  	bool                            busy;
  	bool                            lingering;     /* let go by its surface while somebody else still held the memory */
  } gScanoutSlot[SCANOUT_SLOTS];
-+
+ 
 +/*
 + * The display's low memory: the loader keeps a piece of RAM below 4 GB out of the kernel's window for
 + * devices that take only 32-bit addresses (window.c: boot-arg lowdma=<address> lowdma_mb=<MB>, 128 MB
@@ -112,10 +112,34 @@
 +	}
 +	return at;
 +}
- 
++
++/*
++ * Zeroes display low memory through its write-combining map. bzero() zeroes with DC ZVA, which takes an
++ * alignment fault on Normal non-cacheable memory (gpu31: bzero+0x44 in surfaceCreate); plain stores do not.
++ */
++static void
++displayLowZero(void * to, vm_size_t bytes)
++{
++	volatile uint64_t * q = (volatile uint64_t *) to;
++	vm_size_t i;
++
++	for (i = 0; i < bytes / sizeof(uint64_t); i++) {
++		q[i] = 0;
++	}
++	if (bytes & (sizeof(uint64_t) - 1)) {
++		volatile uint8_t * b = (volatile uint8_t *) (q + bytes / sizeof(uint64_t));
++
++		for (i = 0; i < (bytes & (sizeof(uint64_t) - 1)); i++) {
++			b[i] = 0;
++		}
++	}
++	__asm__ volatile ("dsb st" ::: "memory");
++}
++
  static IOBufferMemoryDescriptor *
  surfaceMemory(vm_size_t bytes)
-@@ -400,7 +495,7 @@
+ {
+@@ -400,7 +518,7 @@ MiniIOSurface::free(void)
  		IOLockLock(gScanoutLock);
  		for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
  			if (gScanoutSlot[i].memory == memory) {
@@ -124,7 +148,7 @@
  					gScanoutSlot[i].busy = false;
  				} else {
  					/*
-@@ -420,7 +515,7 @@
+@@ -420,7 +538,7 @@ MiniIOSurface::free(void)
  		memory->release();
  		memory = NULL;
  	} else if (memory != NULL) {
@@ -133,21 +157,20 @@
  		memory = NULL;
  	}
  	OSObject::free();
-@@ -440,18 +535,20 @@
+@@ -440,18 +558,20 @@ MiniIOSurfaceSetScanout(uint32_t width, uint32_t height)
  	}
  	gScanoutLock = IOLockAlloc();
  	for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
 -		IOBufferMemoryDescriptor * memory = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
 -		    kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, 0x00000000fffff000ULL);
 -		uint64_t phys = memory != NULL ? memory->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
--
--		if (memory == NULL || phys == 0 || phys + bytes > 0x100000000ULL) {
--			IOLog("MiniIOSurface: scanout: no piece %u of %lu KB below 4 GB (%s %#llx)\n", i, (unsigned long) (bytes >> 10),
--			    memory == NULL ? "none given" : "given at", (unsigned long long) phys);
 +		IOMemoryDescriptor * memory = NULL;
 +		uint8_t * kva = NULL;
 +		uint64_t phys = hakios_display_low_alloc(bytes, &memory, &kva);
-+
+ 
+-		if (memory == NULL || phys == 0 || phys + bytes > 0x100000000ULL) {
+-			IOLog("MiniIOSurface: scanout: no piece %u of %lu KB below 4 GB (%s %#llx)\n", i, (unsigned long) (bytes >> 10),
+-			    memory == NULL ? "none given" : "given at", (unsigned long long) phys);
 +		if (memory == NULL || phys == 0 || kva == NULL || phys + bytes > 0x100000000ULL) {
 +			IOLog("MiniIOSurface: scanout: no piece %u of %lu KB below 4 GB in the display low memory\n", i,
 +			    (unsigned long) (bytes >> 10));
@@ -161,7 +184,7 @@
  		made++;
  	}
  	IOLog("MiniIOSurface: scanout: %u pieces of %lu KB below 4 GB put aside for the window server's %ux%u frames, the first at %#llx\n",
-@@ -861,24 +958,26 @@
+@@ -861,24 +981,25 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
  			IOLockLock(gScanoutLock);
  			for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
  				/* (a piece whose last holder has let go since its surface did) */
@@ -187,12 +210,11 @@
  			if (s->memory != NULL) {
 -				bzero(s->memory->getBytesNoCopy(), (size_t) PAGE_SIZE + alloc);
 -				surfaceMemoryWriteBack(s->memory->getBytesNoCopy(), (vm_size_t) PAGE_SIZE + alloc);
-+				bzero(s->kbase, (size_t) PAGE_SIZE + alloc);
-+				surfaceMemoryWriteBack(s->kbase, (vm_size_t) PAGE_SIZE + alloc);
++				displayLowZero(s->kbase, (size_t) PAGE_SIZE + alloc);
  			}
  			IOLog("MiniIOSurface: a %ux%u frame of the window server's (%u bytes): %s (%#llx)\n", width, height, alloc,
  			    s->scanoutPhys != 0 ? "in one piece, for the display controller" : "no piece put aside free, as any other",
-@@ -899,7 +998,9 @@
+@@ -899,7 +1020,9 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
  		*error = kIOReturnNoMemory;
  		return NULL;
  	}
