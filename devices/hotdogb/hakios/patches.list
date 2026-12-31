@@ -102,3 +102,7 @@ adreno-dcvs.patch
 # and flip buffers), mapped cached, so the display controller can fetch frames itself and the 10 ms CPU
 # composition copy goes away.
 display-low-memory.patch
+# Display vsync: the window server's notification types 7 and 9 (9 was refused, 5 never asked) left
+# the refresh timer never started: CoreAnimation committed on its own ~87 ms events, 11 fps with the
+# GPU idle (gpu42b). Widen the table and give types 5, 7 and 9 the same refresh beat.
+display-vsync-timer.patch

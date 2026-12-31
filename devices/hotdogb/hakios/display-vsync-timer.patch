@@ -1,0 +1,102 @@
+# Display vsync: the window server registered its notification ports by types 7 and 9, and 9 fell
+# outside kFBNotifyTypes (8) and was refused; nobody ever asked for 5, so the refresh timer never ran.
+# CoreAnimation had no beat to commit by and went only when something else woke it: 11 fps, 87 ms a
+# frame, the GPU idle 89% of the time (gpu42b; the same distribution at gpu_fair_ms=12 and =30). The
+# stock device's vsync reaches it by these types: 12 of them now, and types 5, 7 and 9 all take the
+# same refresh beat (each port+callback pair of those types gets the timer's async reference).
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -87,7 +87,22 @@
+ #define SWAP_LAYERS             4
+ 
+ #define kFBNotifyVSync          5
+-#define kFBNotifyTypes          8
++#define kFBNotifyTypes          12
++/* The window server registered its notification ports by types 7 and 9 (gpu42b); type 9 fell
++ * outside kFBNotifyTypes and was refused, and nobody ever asked for 5, so the refresh timer
++ * never ran and CoreAnimation had no beat to commit by (11 fps, 87 ms a frame, GPU idle 89%).
++ * The stock device's vsync reaches it by these types: give every one of them the same beat. */
++static const unsigned kFBVSyncTypes[] = { kFBNotifyVSync, 7, 9 };
++static bool
++vsyncType(unsigned type)
++{
++	for (unsigned i = 0; i < sizeof(kFBVSyncTypes) / sizeof(kFBVSyncTypes[0]); i++) {
++		if (kFBVSyncTypes[i] == type) {
++			return true;
++		}
++	}
++	return false;
++}
+ #define kFBRefreshHz            60                      /* the firmware's 60 Hz scanout, when neither the panel (panel_hz) nor fb_hz says */
+ 
+ #define FRAME_TIMES             64                      /* milliseconds told apart between two frames */
+@@ -3196,10 +3211,14 @@
+ 	IOLockLock(fLock);
+ 	old = fPorts[type];
+ 	fPorts[type] = port;
+-	if (type == kFBNotifyVSync && port != NULL && fCallbacks[type] != 0 && !fVSyncRunning && !fClosed) {
++	if (vsyncType(type) && port != NULL && fCallbacks[type] != 0 && !fVSyncRunning && !fClosed) {
+ 		/* (the refreshes asked for before there was a port to send them to stopped at the first: started again) */
+ 		fVSyncRunning = true;
+ 		armVSync();
++		IOLog("MiniIOMobileFramebuffer: the refresh beat on for type %u\n", (unsigned) type);
++	} else if (vsyncType(type) && port != NULL && fCallbacks[type] == 0 && !fClosed) {
++		IOLog("MiniIOMobileFramebuffer: port for the refresh by type %u, waiting for its callback (selector 72)\n",
++		    (unsigned) type);
+ 	}
+ 	IOLockUnlock(fLock);
+ 	if (old != NULL) {
+@@ -3261,11 +3280,16 @@
+ 
+ 	IOLockLock(fLock);
+ 	now = fVSyncTime;
+-	if (fClosed || fCallbacks[kFBNotifyVSync] == 0 || fPorts[kFBNotifyVSync] == NULL) {
++	unsigned live = 0;
++	for (unsigned i = 0; i < sizeof(kFBVSyncTypes) / sizeof(kFBVSyncTypes[0]); i++) {
++		if (!fClosed && fCallbacks[kFBVSyncTypes[i]] != 0 && fPorts[kFBVSyncTypes[i]] != NULL) {
++			live++;
++		}
++	}
++	if (fClosed || live == 0) {
+ 		fVSyncRunning = false;
+ 	} else {
+ 		fVSyncCount++;
+-		setAsyncReference64(ref, fPorts[kFBNotifyVSync], fCallbacks[kFBNotifyVSync], fRefcons[kFBNotifyVSync], fTask);
+ 		args[0] = (uint32_t) now;
+ 		args[1] = now >> 32;
+ 		args[2] = (uint32_t) now;
+@@ -3279,7 +3303,14 @@
+ 		 * a send after the lock was let go could be to a port freed meanwhile. (The send drops rather than waits: it does
+ 		 * not hold the lock for long.)
+ 		 */
+-		sendAsyncResult64WithOptions(ref, kIOReturnSuccess, args, 6, kIOUserNotifyOptionCanDrop);
++		for (unsigned i = 0; i < sizeof(kFBVSyncTypes) / sizeof(kFBVSyncTypes[0]); i++) {
++			unsigned t = kFBVSyncTypes[i];
++			if (fCallbacks[t] == 0 || fPorts[t] == NULL) {
++				continue;
++			}
++			setAsyncReference64(ref, fPorts[t], fCallbacks[t], fRefcons[t], fTask);
++			sendAsyncResult64WithOptions(ref, kIOReturnSuccess, args, 6, kIOUserNotifyOptionCanDrop);
++		}
+ 	}
+ 	IOLockUnlock(fLock);
+ 	if (send) {
+@@ -3435,11 +3466,16 @@
+ 		IOLockLock(fLock);
+ 		fCallbacks[in[2]] = in[0];
+ 		fRefcons[in[2]] = in[1];
+-		if (in[2] == kFBNotifyVSync && gTouchLat) {
++		if (vsyncType(in[2]) && in[0] != 0) {
++			IOLog("MiniIOMobileFramebuffer: callback %#llx for the refresh by type %u%s\n",
++			    (unsigned long long) in[0], (unsigned) in[2],
++			    fPorts[in[2]] != NULL ? ", port there: the beat starts" : ", waiting for its port");
++		}
++		if (vsyncType(in[2]) && gTouchLat) {
+ 			hakios_tl("tl: Y %s at %llu\n", in[0] != 0 ? (fVSyncRunning ? "on-running" : "on") : "asked-off",
+ 			    micros(mach_absolute_time()));
+ 		}
+-		if (in[2] == kFBNotifyVSync && in[0] != 0 && !fVSyncRunning && !fClosed) {
++		if (vsyncType(in[2]) && in[0] != 0 && !fVSyncRunning && !fClosed) {
+ 			fVSyncRunning = true;
+ 			armVSync();
+ 		}
