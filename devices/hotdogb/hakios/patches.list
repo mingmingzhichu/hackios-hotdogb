@@ -55,6 +55,10 @@ arcturus-spec-parallel.patch
 arcturus-spec-fast.patch
 # Arcturus Engine: fade diagnostics -- the specialisation script's constant values, and each draw's bound/declared texture slot counts (the layered icons' fa16dhipa4 draws sample nothing)
 arcturus-fade-debug.patch
+# Arcturus function constants: a script that gives fewer values than the function declares is worse
+# than none (the icons' uber got 1 of 24, the rest folded to zero and the textures vanished): the
+# declared base values instead whenever the script falls short
+arcturus-fc-fallback.patch
 # Window server: CA_HEARTBEAT_RATE from the panel's refresh (90 Hz) so CoreAnimation tells apps more than 60 (upstream #40)
 inject-heartbeat.patch
 # Modem / SIM: SM8150 MPSS bring-up over APCS + QMI UIM/NAS probe
