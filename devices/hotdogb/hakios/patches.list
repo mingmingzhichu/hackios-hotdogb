@@ -33,10 +33,13 @@ arcturus-a6xx-fui.patch
 arcturus-macos-arch.patch
 # Arcturus Engine: Adreno 640 chip tables (SM8150, chip 0x06040001)
 arcturus-a640.patch
-# (arcturus-spec-defer.patch is off: its "seen twice over 40 ms" gate kept the layered icons'
-# fa16dhipa4 from ever specialising -- iconservicesagent draws it once or twice, so the script
-# never came to be and the uber compiled with no function constants at all, the texture reads
-# folded away (ntex 0/7, the faded icons). Every content specialises at once without it.)
+# Arcturus Engine: only specialise a shader content seen twice over 40 ms, at most 8 queued (metal_spec_defer/metal_spec_pending)
+# (kept, but run with metal_spec_defer=0: its seen-twice gate kept the layered icons' fa16dhipa4 from ever
+# specialising -- iconservicesagent draws it once or twice, the script never came to be, and the uber compiled
+# with no function constants at all, the texture reads folded away (ntex 0/7, the faded icons). The boot-arg
+# compiles a content on its first draw, which the fade fix needs; the patch itself stays for the queue logic
+# arcturus-spec-more builds on.)
+arcturus-spec-defer.patch
 # Arcturus Engine: a tile's framebuffer fetch names its GMEM bin at the GPU address (GMEM_BASE 0x100000 on the A640)
 arcturus-gmem-base.patch
 # Arcturus Engine: a big target’s bar for tiles is 9 draws (the 9-draw blur passes of 32 tiles went to sysmem)
