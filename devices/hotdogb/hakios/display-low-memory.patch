@@ -8,7 +8,7 @@
  #include <IOKit/IOLocks.h>
  #include <IOKit/IOKitKeys.h>
  #include <IOKit/IOMemoryDescriptor.h>
-@@ -272,11 +273,101 @@
+@@ -272,11 +273,105 @@
  static uint32_t gScanoutWidth, gScanoutHeight;
  static IOLock * gScanoutLock;
  static struct {
@@ -22,13 +22,15 @@
  } gScanoutSlot[SCANOUT_SLOTS];
 +
 +/*
-+ * The display's low memory: the kernel's window begins at boot_args.physBase and the kernel image sits
-+ * some 48 MB above it (physBase + vm_kernel_stext - virtBase; hotdogb: 0xF4000000..0xF7004000).  That
-+ * RAM is below 4 GB -- the display controller takes 32-bit addresses -- and lies below topOfKernelData,
-+ * outside the pages the VM hands out: nothing allocates it.  Every IOBufferMemoryDescriptor request for
-+ * a piece below 4 GB failed once the window was laid out so (gpu15..gpu28: "scanout: no piece 0 of
-+ * 5904 KB below 4 GB"; flip buffers too: "no 10240 KB in one piece below 4 GB").  Hand it out ourselves
-+ * as fixed physical pieces: the window server's scanout surfaces and the flip buffers.
++ * The display's low memory: the loader keeps a piece of RAM below 4 GB out of the kernel's window for
++ * devices that take only 32-bit addresses (window.c: boot-arg lowdma=<address> lowdma_mb=<MB>, 128 MB
++ * at 0xe1564000 here) -- the framebuffer driver and this file's scanout surfaces need pieces there,
++ * and the kernel's own free memory below 4 GB was never in one piece big enough ("scanout: no piece 0
++ * of 5904 KB below 4 GB", gpu15..gpu28; flip buffers too).  The region is not VM-managed (below
++ * physBase), so a physical IOMemoryDescriptor of it maps through pmap without a PV head (a fixed
++ * piece inside the kernel's own window, like the 48 MB in front of the kernel image, holds page
++ * tables: mapping it that way panicked pmap_enter_pv at gpu30).  Write-combining as a DRAM range
++ * (is_dram_addr) keeps bzero()/DC ZVA legal; the pieces are handed out as fixed physical ranges.
 + */
 +static IOLock * gLowLock;
 +static uint64_t gLowNext, gLowEnd;
@@ -36,21 +38,23 @@
 +static bool
 +displayLowInit(void)
 +{
-+	boot_args * ba = (boot_args *) PE_state.bootArgs;
-+	uint64_t start, end, kernel;
++	uint64_t start = 0, end;
++	uint32_t mb = 0;
 +
 +	if (gLowLock != NULL) {
 +		return gLowNext < gLowEnd;
 +	}
-+	if (ba == NULL || ba->physBase == 0 || ba->virtBase == 0) {
++	PE_parse_boot_argn("lowdma", &start, sizeof(start));
++	PE_parse_boot_argn("lowdma_mb", &mb, sizeof(mb));
++	if (start == 0 || mb == 0) {
 +		return false;
 +	}
-+	kernel = ba->physBase + ((uint64_t) vm_kernel_stext - ba->virtBase);
-+	start = (ba->physBase + PAGE_MASK) & ~(uint64_t) PAGE_MASK;
-+	end = (kernel - 0x100000ULL) & ~(uint64_t) PAGE_MASK;      /* (a megabyte clear of the kernel image) */
++	end = start + ((uint64_t) mb << 20);
 +	if (end > 0x100000000ULL) {
-+		end = 0x100000000ULL;
++		end = 0x100000000ULL;           /* (the display controller's addresses are 32 bits) */
 +	}
++	start = (start + PAGE_MASK) & ~(uint64_t) PAGE_MASK;
++	end &= ~(uint64_t) PAGE_MASK;
 +	if (end <= start) {
 +		return false;
 +	}
@@ -60,9 +64,8 @@
 +	}
 +	gLowNext = start;
 +	gLowEnd = end;
-+	IOLog("MiniIOSurface: display low memory: %llu KB at %#llx..%#llx, below 4 GB in front of the kernel (physBase %#llx)\n",
-+	    (unsigned long long) ((end - start) >> 10), (unsigned long long) start, (unsigned long long) end,
-+	    (unsigned long long) ba->physBase);
++	IOLog("MiniIOSurface: display low memory: %llu KB at %#llx..%#llx, the loader's lowdma reservation below 4 GB\n",
++	    (unsigned long long) ((end - start) >> 10), (unsigned long long) start, (unsigned long long) end);
 +	return true;
 +}
 +
@@ -94,7 +97,8 @@
 +	gLowNext = end;
 +	IOLockUnlock(gLowLock);
 +
-+	memory = IOMemoryDescriptor::withAddressRange(at, bytes, kIODirectionInOut | kIOMemoryMapperNone, NULL);
++	memory = IOMemoryDescriptor::withAddressRange(at, bytes,
++	    kIODirectionInOut | kIOMemoryMapperNone | (kIOWriteCombineCache << kIOMemoryBufferCacheShift), NULL);
 +	map = memory != NULL ? memory->createMappingInTask(kernel_task, 0, kIOMapAnywhere) : NULL;
 +	if (memory == NULL || map == NULL) {
 +		OSSafeReleaseNULL(memory);
@@ -111,7 +115,7 @@
  
  static IOBufferMemoryDescriptor *
  surfaceMemory(vm_size_t bytes)
-@@ -400,7 +491,7 @@
+@@ -400,7 +495,7 @@
  		IOLockLock(gScanoutLock);
  		for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
  			if (gScanoutSlot[i].memory == memory) {
@@ -120,7 +124,7 @@
  					gScanoutSlot[i].busy = false;
  				} else {
  					/*
-@@ -420,7 +511,7 @@
+@@ -420,7 +515,7 @@
  		memory->release();
  		memory = NULL;
  	} else if (memory != NULL) {
@@ -129,7 +133,7 @@
  		memory = NULL;
  	}
  	OSObject::free();
-@@ -440,18 +531,20 @@
+@@ -440,18 +535,20 @@
  	}
  	gScanoutLock = IOLockAlloc();
  	for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
@@ -157,7 +161,7 @@
  		made++;
  	}
  	IOLog("MiniIOSurface: scanout: %u pieces of %lu KB below 4 GB put aside for the window server's %ux%u frames, the first at %#llx\n",
-@@ -861,24 +954,26 @@
+@@ -861,24 +958,26 @@
  			IOLockLock(gScanoutLock);
  			for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
  				/* (a piece whose last holder has let go since its surface did) */
@@ -188,7 +192,7 @@
  			}
  			IOLog("MiniIOSurface: a %ux%u frame of the window server's (%u bytes): %s (%#llx)\n", width, height, alloc,
  			    s->scanoutPhys != 0 ? "in one piece, for the display controller" : "no piece put aside free, as any other",
-@@ -899,7 +994,9 @@
+@@ -899,7 +998,9 @@
  		*error = kIOReturnNoMemory;
  		return NULL;
  	}
