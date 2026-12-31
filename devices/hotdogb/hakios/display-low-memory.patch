@@ -8,7 +8,7 @@
  #include <IOKit/IOLocks.h>
  #include <IOKit/IOKitKeys.h>
  #include <IOKit/IOMemoryDescriptor.h>
-@@ -272,11 +273,102 @@
+@@ -272,11 +273,101 @@
  static uint32_t gScanoutWidth, gScanoutHeight;
  static IOLock * gScanoutLock;
  static struct {
@@ -30,7 +30,6 @@
 + * 5904 KB below 4 GB"; flip buffers too: "no 10240 KB in one piece below 4 GB").  Hand it out ourselves
 + * as fixed physical pieces: the window server's scanout surfaces and the flip buffers.
 + */
-+extern "C" vm_offset_t vm_kernel_stext;
 +static IOLock * gLowLock;
 +static uint64_t gLowNext, gLowEnd;
 +
@@ -112,7 +111,7 @@
  
  static IOBufferMemoryDescriptor *
  surfaceMemory(vm_size_t bytes)
-@@ -400,7 +492,7 @@
+@@ -400,7 +491,7 @@
  		IOLockLock(gScanoutLock);
  		for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
  			if (gScanoutSlot[i].memory == memory) {
@@ -121,7 +120,7 @@
  					gScanoutSlot[i].busy = false;
  				} else {
  					/*
-@@ -420,7 +512,7 @@
+@@ -420,7 +511,7 @@
  		memory->release();
  		memory = NULL;
  	} else if (memory != NULL) {
@@ -130,7 +129,7 @@
  		memory = NULL;
  	}
  	OSObject::free();
-@@ -440,18 +532,20 @@
+@@ -440,18 +531,20 @@
  	}
  	gScanoutLock = IOLockAlloc();
  	for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
@@ -158,7 +157,7 @@
  		made++;
  	}
  	IOLog("MiniIOSurface: scanout: %u pieces of %lu KB below 4 GB put aside for the window server's %ux%u frames, the first at %#llx\n",
-@@ -861,24 +955,26 @@
+@@ -861,24 +954,26 @@
  			IOLockLock(gScanoutLock);
  			for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
  				/* (a piece whose last holder has let go since its surface did) */
@@ -189,7 +188,7 @@
  			}
  			IOLog("MiniIOSurface: a %ux%u frame of the window server's (%u bytes): %s (%#llx)\n", width, height, alloc,
  			    s->scanoutPhys != 0 ? "in one piece, for the display controller" : "no piece put aside free, as any other",
-@@ -899,7 +995,9 @@
+@@ -899,7 +994,9 @@
  		*error = kIOReturnNoMemory;
  		return NULL;
  	}
