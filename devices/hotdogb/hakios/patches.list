@@ -70,6 +70,11 @@ display-tear-scan.patch
 # still ("NO INTERFACE'S FRAME COUNTER COUNTS" on hotdogb) and sent the model to the tear check's line counter; watch
 # frame and line for up to 50 ms instead, so the frame/line counters are used when they do count.
 display-scan-probe.patch
+# Display scan: command mode has the timing engine off, so frame/line counters read 0 and the enable bit will not hold
+# (display_probe=1, gpu28); the tear check's read pointer then counts on to 0xfff0 lines (a wrap every ~221 ms) and is no
+# readout clock either.  Do not fall back to it by default: scan model off, refreshHz() (90 Hz after the timing switch)
+# times the display, transfers still wait for the panel's TE (fb_te=1).  fb_scan_tear=1 keeps the old tear check path.
+display-scan-tear-opt.patch
 # Display scan: the tear check's count wraps on lines, not readouts, once the panel runs at 90 Hz with fb_te=1 (about 303 ms
 # a wrap); the model took those wraps for refreshes and paced every frame to ~300 ms (gpu27: 3 frames/s, 300 ms a frame in
 # the driver, GPU 1%). A period outside 45..130 Hz drops the scan model and lets refreshHz() time the display again.
