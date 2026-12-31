@@ -66,18 +66,16 @@ display-intf-probe.patch
 display-te.patch
 # Display scan: where the frame counters stand still (hotdogb), the tear check's count (+0x298, less INIT +0x294) follows the panel's readout phase, as raphael's fb_scan reads it (fb_te=1 gives it its TE edges)
 display-tear-scan.patch
-# Display scan probe: a frame counter ticks once a readout (11..17 ms), so six reads over 150 us always saw it stand
-# still ("NO INTERFACE'S FRAME COUNTER COUNTS" on hotdogb) and sent the model to the tear check's line counter; watch
-# frame and line for up to 50 ms instead, so the frame/line counters are used when they do count.
-display-scan-probe.patch
-# Display scan: command mode has the timing engine off, so frame/line counters read 0 and the enable bit will not hold
-# (display_probe=1, gpu28); the tear check's read pointer then counts on to 0xfff0 lines (a wrap every ~221 ms) and is no
-# readout clock either.  Do not fall back to it by default: scan model off, refreshHz() (90 Hz after the timing switch)
-# times the display, transfers still wait for the panel's TE (fb_te=1).  fb_scan_tear=1 keeps the old tear check path.
+# Display scan: command mode has the timing engine off, so frame/line counters read 0 (their enable bit will not hold)
+# and the tear check's read pointer counts on to 0xfff0 lines (a wrap every ~221 ms) and is no readout clock either
+# (display_probe=1, gpu28).  Skip the probe and tear check by default: scan model off, refreshHz() (90 Hz after the
+# timing switch) times the display, transfers still wait for the panel's TE (fb_te=1).  fb_scan_tear=1 runs the old
+# probe + tear check path.  (The 50 ms frame/line probe patch is gone: it only probed counters that never tick.)
 display-scan-tear-opt.patch
 # Display scan: the tear check's count wraps on lines, not readouts, once the panel runs at 90 Hz with fb_te=1 (about 303 ms
 # a wrap); the model took those wraps for refreshes and paced every frame to ~300 ms (gpu27: 3 frames/s, 300 ms a frame in
 # the driver, GPU 1%). A period outside 45..130 Hz drops the scan model and lets refreshHz() time the display again.
+# (Only reached with fb_scan_tear=1 now; kept as a guard for that experiment.)
 display-scan-period.patch
 # Battery: per-board gauge model from board.dts battery { } (cell resistance, how far the gauge may differ): hotdogb cell and gauge
 battery_model.patch

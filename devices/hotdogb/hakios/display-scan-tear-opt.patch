@@ -1,74 +1,34 @@
 --- a/drivers/board/adreno.c
 +++ b/drivers/board/adreno.c
-@@ -5006,33 +5006,45 @@
- 			printf("adreno: NO INTERFACE'S FRAME COUNTER COUNTS (read at %#x and %#x): the panel gives no readout\n",
- 			    display->intf_page + at[0], display->intf_page + at[1]);
- 			scan_intf_at = display->intf_at;
--			/*
--			 * The tear check's count, as raphael reads it (fb_scan, same DPU): INTF_TEAR_INT_COUNT (+0x298)
--			 * low 16 bits are the read pointer, the external TE resetting it to INIT (+0x294).  The display
--			 * driver's fb_tear=2 programs the block the SDE way (enable +0x284, external TE bit of +0x288,
--			 * init = height), so with fb_te=1's TE edges it may count here while the frame counter stands
--			 * still.  Only what moves is taken; what does not leaves the scan model off, as before.
--			 */
--			for (unsigned i = 0; i < 2 && !scan_tear; i++) {
--				vm_offset_t b = disp_intf.base + at[i];
--				uint32_t enable = rd(b + 0x284), config = rd(b + 0x288);
--				uint32_t init = rd(b + 0x294), count = rd(b + 0x298);
--
--				printf("adreno: intf at %#x tear check: enable %#x config %#x init %#x count %#x\n",
--				    display->intf_page + at[i], enable, config, init, count);
--				if ((enable & 1) && ((config >> 19) & 3) == 3) {
--					sleep_us(250);
--					uint32_t later = rd(b + 0x298);
--
--					if (later != count) {
--						scan_tear = true;
--						scan_intf_at = at[i];
--						scan_tear_init = init;
--						scan_tear_last = (later - init) & 0xffff;
--						scan_tear_frames = 0;
--						printf("adreno: the tear check COUNTS on the interface at %#x: the panel's readout phase is readable\n",
--						    display->intf_page + at[i]);
-+			{
-+				uint32_t tear_opt = 0;
+@@ -4970,6 +4970,23 @@
+ 		uint32_t at[2] = { display->intf_at, display->intf_at == 0x800 ? 0x000 : 0x800 };
+ 		uint32_t first[2] = { 0, 0 };
+ 		bool seen[2] = { false, false }, counting = false;
++		uint32_t tear_opt = 0;
 +
-+				PE_parse_boot_argn("fb_scan_tear", &tear_opt, sizeof(tear_opt));
-+				if (!tear_opt) {
-+					printf("adreno: command mode: the frame and line counters need the timing engine (off), and the tear\n"
-+					    "  check's read pointer counts on to 0xfff0 lines instead of a readout here (gpu28: a wrap every ~221 ms,\n"
-+					    "  taken for a refresh): the scan model stays off, the display runs on refreshHz() timers;\n"
-+					    "  fb_scan_tear=1 tries the tear check anyway\n");
-+				} else {
-+				/*
-+				 * The tear check's count, as raphael reads it (fb_scan, same DPU): INTF_TEAR_INT_COUNT (+0x298)
-+				 * low 16 bits are the read pointer, the external TE resetting it to INIT (+0x294).  The display
-+				 * driver's fb_tear=2 programs the block the SDE way (enable +0x284, external TE bit of +0x288,
-+				 * init = height), so with fb_te=1's TE edges it may count here while the frame counter stands
-+				 * still.  Only what moves is taken; what does not leaves the scan model off, as before.
-+				 */
-+				for (unsigned i = 0; i < 2 && !scan_tear; i++) {
-+					vm_offset_t b = disp_intf.base + at[i];
-+					uint32_t enable = rd(b + 0x284), config = rd(b + 0x288);
-+					uint32_t init = rd(b + 0x294), count = rd(b + 0x298);
-+
-+					printf("adreno: intf at %#x tear check: enable %#x config %#x init %#x count %#x\n",
-+					    display->intf_page + at[i], enable, config, init, count);
-+					if ((enable & 1) && ((config >> 19) & 3) == 3) {
-+						sleep_us(250);
-+						uint32_t later = rd(b + 0x298);
-+
-+						if (later != count) {
-+							scan_tear = true;
-+							scan_intf_at = at[i];
-+							scan_tear_init = init;
-+							scan_tear_last = (later - init) & 0xffff;
-+							scan_tear_frames = 0;
-+							printf("adreno: the tear check COUNTS on the interface at %#x: the panel's readout phase is readable\n",
-+							    display->intf_page + at[i]);
-+						}
- 					}
-+				}
++		/*
++		 * Command mode has the timing engine off: the frame and line counters read 0 (their enable bit
++		 * will not hold) and the tear check's read pointer counts on to 0xfff0 lines = a wrap every
++		 * ~221 ms instead of a readout (gpu28) -- no readout clock here, so the scan model stays off
++		 * and refreshHz() (90 Hz after the timing switch) times the display; transfers still wait for
++		 * the panel's TE (fb_te=1).  fb_scan_tear=1 tries the tear check anyway.
++		 */
++		PE_parse_boot_argn("fb_scan_tear", &tear_opt, sizeof(tear_opt));
++		if (!tear_opt) {
++			printf("adreno: command mode: the frame and line counters need the timing engine (off), and the tear\n"
++			    "  check's read pointer counts on to 0xfff0 lines instead of a readout here (gpu28: a wrap every ~221 ms,\n"
++			    "  taken for a refresh): the scan model stays off, the display runs on refreshHz() timers;\n"
++			    "  fb_scan_tear=1 tries the tear check anyway\n");
++			goto scan_no_counters;
++		}
+ 
+ 		for (unsigned i = 0; i < 2; i++) {
+ 			uint32_t counts = rd(disp_intf.base + at[i] + 0x0a8);
+@@ -5030,6 +5047,7 @@
  				}
  			}
  		}
++scan_no_counters: ;
+ 	}
+ 	scan_video = scan_ready && rd(disp_intf.base + scan_intf_at + 0x000) != 0;   /* (its own timing: a video panel) */
+ 	return scan_ready;
