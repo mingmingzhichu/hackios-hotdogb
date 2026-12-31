@@ -48,6 +48,8 @@ arcturus-spec-more.patch
 arcturus-spec-parallel.patch
 # Arcturus Engine: fold a uber shader's dead branches while the known buffer folds (arcturus_fold_dce=0 off), and say each compile phase's ms in the specialise line (arcturus_phases=1)
 arcturus-spec-fast.patch
+# Arcturus Engine: fade diagnostics -- the specialisation script's constant values, and each draw's bound/declared texture slot counts (the layered icons' fa16dhipa4 draws sample nothing)
+arcturus-fade-debug.patch
 # Window server: CA_HEARTBEAT_RATE from the panel's refresh (90 Hz) so CoreAnimation tells apps more than 60 (upstream #40)
 inject-heartbeat.patch
 # Modem / SIM: SM8150 MPSS bring-up over APCS + QMI UIM/NAS probe

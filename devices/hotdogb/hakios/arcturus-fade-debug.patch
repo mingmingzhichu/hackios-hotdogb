@@ -1,0 +1,28 @@
+--- a/graphics/arcturus/runtime/ArcturusEngineCA.m
++++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
+@@ -4049,6 +4049,14 @@
+ 			dispatch_release(map);
+ 			HM_ONCE("function constants: %s was specialised by a script of %zu bytes giving %u values (the first such function)\n",
+ 				[[function name] UTF8String], size, n);
++			if (n != 0 && (hm_fps_on() || hm_tracing())) {
++				NSMutableString *list = [NSMutableString string];
++
++				for (unsigned i = 0; i < n; i++) {
++					[list appendFormat:@" %u=%llx", out[i].index, (unsigned long long)out[i].bits];
++				}
++				hm_print("function constants: the script's values of %@:%@\n", [function name], list);
++			}
+ 			return n;
+ 		}
+ 	}
+--- a/graphics/arcturus/src/render.cpp
++++ b/graphics/arcturus/src/render.cpp
+@@ -4186,6 +4186,8 @@
+             dt.name += " " + std::to_string(i) + ":" + std::to_string(t->width()) + "x" + std::to_string(t->height()) + "/" + t->info().name +
+                        (t->levels() > 1 ? "/" + std::to_string(t->levels()) + "levels" : std::string());
+         }
++        // (whether the variant's slots are empty because the client bound nothing, or because the specialised
++        // function has no texture slots at all -- the faded glass icons' fa16dhipa4 draws sample nothing)
+         dt.name += " ntex:" + std::to_string(fsBindings.textures.size()) + "/" + std::to_string(program.fs.k.numTextureSlots);
+         // ...and how: each sampler's first word (its filters, a6xx TEX_SAMP_0), in hex
+         for (size_t i = 0; i < fsBindings.samplers.size(); i++) {
