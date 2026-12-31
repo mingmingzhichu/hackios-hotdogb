@@ -1,0 +1,101 @@
+--- a/kernel/lx/ath10k-port/src/lx_80211.c
++++ b/kernel/lx/ath10k-port/src/lx_80211.c
+@@ -133,6 +133,8 @@
+ 	int last_error;
+ 	unsigned sent, sent_keyed, sent_clear, sent_lost, received, received_group, eapol, rekeys;
+ 	unsigned wifi_seq;			/* the next frame's sequence number field (0x1000 on, 0x10 a frame) */
++	unsigned tx_compl, tx_ack, tx_noack, tx_rssi, tx_freed;	/* what the firmware said of the frames sent */
++	unsigned rx_data, rx_decrypted, rx_iv, rx_cipherkept;	/* how the frames of the access point came in */
+ 	unsigned long long joined_at;		/* nanoseconds */
+ };
+ 
+@@ -491,13 +493,33 @@
+ void
+ linuxkpi_ieee80211_tx_status(struct ieee80211_hw *hw, struct sk_buff *skb)
+ {
+-	dev_kfree_skb_any(skb);
++	struct ieee80211_tx_status status = { .skb = skb };
++
++	linuxkpi_ieee80211_tx_status_ext(hw, &status);
+ }
+ 
+ void
+ linuxkpi_ieee80211_tx_status_ext(struct ieee80211_hw *hw, struct ieee80211_tx_status *status)
+ {
+-	if (status->skb != NULL) {
++	struct lx_radio *radio = radio_of(hw);
++	struct ieee80211_tx_info *info = status != NULL ? status->info : NULL;
++
++	if (radio != NULL && info != NULL) {
++		radio->tx_compl++;
++		if (info->flags & IEEE80211_TX_STAT_ACK) {
++			radio->tx_ack++;
++			if (info->status.ack_signal != 0) {
++				radio->tx_rssi++;	/* a real answer, with the signal the access point measured */
++			}
++		} else if (!(info->flags & IEEE80211_TX_CTL_NO_ACK)) {
++			radio->tx_noack++;
++			if (radio->tx_noack < 5 || radio->tx_noack % 100 == 0) {
++				lx_tell("lx: the firmware's answer %u: the access point did NOT acknowledge a frame (flags 0x%x, %u tries of the first rate); %u of %u answers said acknowledged\n",
++				    radio->tx_noack, info->flags, info->status.rates[0].count, radio->tx_ack, radio->tx_compl);
++			}
++		}
++	}
++	if (status != NULL && status->skb != NULL) {
+ 		dev_kfree_skb_any(status->skb);
+ 	}
+ }
+@@ -505,6 +527,15 @@
+ void
+ linuxkpi_ieee80211_free_txskb(struct ieee80211_hw *hw, struct sk_buff *skb, int status)
+ {
++	struct lx_radio *radio = radio_of(hw);
++
++	if (radio != NULL) {
++		radio->tx_freed++;
++		if (radio->tx_freed < 5 || radio->tx_freed % 100 == 0) {
++			lx_tell("lx: the driver dropped a frame it was to send itself (%u dropped so far, %u completions answered)\n",
++			    radio->tx_freed, radio->tx_compl);
++		}
++	}
+ 	dev_kfree_skb_any(skb);
+ }
+ 
+@@ -976,6 +1007,26 @@
+ 	} else if (skb->len >= 24 && (skb->data[0] & 0x0c) == 0x00) {
+ 		radio->others++;
+ 		management_received(radio, skb->data, skb->len, skb);
++	} else if (skb->len >= 32 && (skb->data[0] & 0x0c) == 0x08) {	/* a data frame, in the 802.11 of the air */
++		radio->rx_data++;
++		if (status->flag & RX_FLAG_DECRYPTED) {
++			radio->rx_decrypted++;
++		}
++		if (status->flag & RX_FLAG_IV_STRIPPED) {
++			radio->rx_iv++;
++		}
++		if ((skb->data[1] & 0x40) && !(status->flag & RX_FLAG_DECRYPTED)) {
++			radio->rx_cipherkept++;
++			if (radio->rx_cipherkept < 4 || radio->rx_cipherkept % 64 == 0) {
++				lx_tell("lx: a protected frame came in NOT decrypted (flag 0x%x, len %u, the %uth of them)\n",
++				    status->flag, skb->len, radio->rx_cipherkept);
++			}
++		}
++		if (to_ethernet(skb, (status->flag & RX_FLAG_IV_STRIPPED) != 0)) {
++			ethernet_received(radio, skb);
++		} else {
++			radio->others++;
++		}
+ 	} else if (to_ethernet(skb, (status->flag & RX_FLAG_IV_STRIPPED) != 0)) {
+ 		ethernet_received(radio, skb);
+ 	} else {
+@@ -2064,6 +2115,10 @@
+ 		    (lx_os_nanoseconds() - radio->joined_at) / 1000000000ull : 0, radio->sent, radio->sent_keyed, radio->sent_clear,
+ 		    radio->sent_lost, radio->received, radio->received_group, radio->eapol, radio->rekeys, radio->ba_sessions,
+ 		    radio->ba_refused);
++		lx_tell("lx: the firmware answered %u of the frames sent (%u acknowledged, %u NOT, %u with the signal the access point measured), "
++		    "the driver dropped %u itself; %u data frames came in (%u decrypted, %u with the iv gone, %u protected but not decrypted)\n",
++		    radio->tx_compl, radio->tx_ack, radio->tx_noack, radio->tx_rssi, radio->tx_freed, radio->rx_data,
++		    radio->rx_decrypted, radio->rx_iv, radio->rx_cipherkept);
+ 	}
+ }
+ 
