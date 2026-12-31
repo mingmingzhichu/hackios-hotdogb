@@ -8,7 +8,7 @@
  #include <IOKit/IOLocks.h>
  #include <IOKit/IOKitKeys.h>
  #include <IOKit/IOMemoryDescriptor.h>
-@@ -272,12 +273,106 @@ surfaceMemoryClear(thread_call_param_t unused0 __unused, thread_call_param_t unu
+@@ -272,12 +273,109 @@ surfaceMemoryClear(thread_call_param_t unused0 __unused, thread_call_param_t unu
  static uint32_t gScanoutWidth, gScanoutHeight;
  static IOLock * gScanoutLock;
  static struct {
@@ -29,8 +29,11 @@
 + * of 5904 KB below 4 GB", gpu15..gpu28; flip buffers too).  The region is not VM-managed (below
 + * physBase), so a physical IOMemoryDescriptor of it maps through pmap without a PV head (a fixed
 + * piece inside the kernel's own window, like the 48 MB in front of the kernel image, holds page
-+ * tables: mapping it that way panicked pmap_enter_pv at gpu30).  Write-combining as a DRAM range
-+ * (is_dram_addr) keeps bzero()/DC ZVA legal; the pieces are handed out as fixed physical ranges.
++ * tables: mapping it that way panicked pmap_enter_pv at gpu30).  It is not in the VM's page tables, so
++ * IODefaultCacheBits() sees no cache attributes for it and gives VM_WIMG_IO, on which bzero()'s DC ZVA takes
++ * an alignment fault (gpu33: bzero in surfaceCreate); kIOCopybackCache asks for write-back explicitly.  The
++ * frame is written back to memory before the pipe fetches it (MiniIOSurfaceFlushPixels); the pieces are handed
++ * out as fixed physical ranges.
 + */
 +static IOLock * gLowLock;
 +static uint64_t gLowNext, gLowEnd;
@@ -98,7 +101,7 @@
 +	IOLockUnlock(gLowLock);
 +
 +	memory = IOMemoryDescriptor::withAddressRange(at, bytes,
-+	    kIODirectionInOut | kIOMemoryMapperNone, NULL);
++	    kIODirectionInOut | kIOMemoryMapperNone | (kIOCopybackCache << kIOMemoryBufferCacheShift), NULL);
 +	map = memory != NULL ? memory->createMappingInTask(kernel_task, 0, kIOMapAnywhere) : NULL;
 +	if (memory == NULL || map == NULL) {
 +		OSSafeReleaseNULL(memory);
@@ -116,7 +119,7 @@
  static IOBufferMemoryDescriptor *
  surfaceMemory(vm_size_t bytes)
  {
-@@ -400,7 +495,7 @@ MiniIOSurface::free(void)
+@@ -400,7 +498,7 @@ MiniIOSurface::free(void)
  		IOLockLock(gScanoutLock);
  		for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
  			if (gScanoutSlot[i].memory == memory) {
@@ -125,7 +128,7 @@
  					gScanoutSlot[i].busy = false;
  				} else {
  					/*
-@@ -420,7 +515,7 @@ MiniIOSurface::free(void)
+@@ -420,7 +518,7 @@ MiniIOSurface::free(void)
  		memory->release();
  		memory = NULL;
  	} else if (memory != NULL) {
@@ -134,7 +137,7 @@
  		memory = NULL;
  	}
  	OSObject::free();
-@@ -440,18 +535,20 @@ MiniIOSurfaceSetScanout(uint32_t width, uint32_t height)
+@@ -440,18 +538,20 @@ MiniIOSurfaceSetScanout(uint32_t width, uint32_t height)
  	}
  	gScanoutLock = IOLockAlloc();
  	for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
@@ -161,7 +164,7 @@
  		made++;
  	}
  	IOLog("MiniIOSurface: scanout: %u pieces of %lu KB below 4 GB put aside for the window server's %ux%u frames, the first at %#llx\n",
-@@ -467,6 +564,15 @@ MiniIOSurfaceScanoutAddress(MiniIOSurface * surface)
+@@ -467,6 +567,15 @@ MiniIOSurfaceScanoutAddress(MiniIOSurface * surface)
  	return surface != NULL && surface->scanoutPhys != 0 ? surface->scanoutPhys + PAGE_SIZE + surface->info.offset : 0;
  }
  
@@ -177,7 +180,7 @@
  /* How many surfaces were made and freed since this was last asked, and the microseconds each took on average. */
  void
  MiniIOSurfaceCost(uint32_t * made, uint64_t * making, uint32_t * freed, uint64_t * freeing, uint32_t * again)
-@@ -861,24 +967,26 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
+@@ -861,24 +970,26 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
  			IOLockLock(gScanoutLock);
  			for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
  				/* (a piece whose last holder has let go since its surface did) */
@@ -208,7 +211,7 @@
  			}
  			IOLog("MiniIOSurface: a %ux%u frame of the window server's (%u bytes): %s (%#llx)\n", width, height, alloc,
  			    s->scanoutPhys != 0 ? "in one piece, for the display controller" : "no piece put aside free, as any other",
-@@ -899,7 +1007,9 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
+@@ -899,7 +1010,9 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
  		*error = kIOReturnNoMemory;
  		return NULL;
  	}
