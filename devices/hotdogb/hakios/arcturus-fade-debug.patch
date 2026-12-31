@@ -1,6 +1,71 @@
 --- a/graphics/arcturus/runtime/ArcturusEngineCA.m
 +++ b/graphics/arcturus/runtime/ArcturusEngineCA.m
-@@ -4049,6 +4049,15 @@
+@@ -3972,7 +3972,7 @@
+ static BOOL hm_tracing(void);
+ 
+ static unsigned
+-hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out, unsigned max)
++hm_script_constants(const uint8_t *b, size_t size, arcturus_engine_constant *out, unsigned max, const char *who)
+ {
+ #define HM_FITS(o, n) ((uint64_t)(o) + (n) <= size)
+ 	uint32_t root, sub, vec, n, count = 0;
+@@ -4010,6 +4010,34 @@
+ 		HM_ONCE("a specialization script that does not hold together (%zu bytes): its function is compiled with no constants\n", size);
+ 		return 0;
+ 	}
++	/* the script's bytes, once per distinct size: the host decodes the entries the scalar table has no type for
++	 * (a struct's value, a visible function table) from the hex, which is the schema we have not got */
++	{
++		static size_t dumped[8];
++		BOOL said = NO;
++
++		for (unsigned i = 0; i < 8; i++) {
++			if (dumped[i].size == size) {
++				said = YES;
++				break;
++			}
++			if (dumped[i].size == 0) {
++				dumped[i].size = size;
++				break;
++			}
++		}
++		if (!said) {
++			for (size_t o = 0; o < size; o += 32) {
++				char hex[65];
++				size_t end = o + 32 > size ? size : o + 32;
++
++				for (size_t i = o; i < end; i++) {
++					snprintf(hex + 2 * (i - o), 3, "%02x", b[i]);
++				}
++				hm_print("airc: %s %zu %zu %s\n", who ? who : "?", size, o, hex);
++			}
++		}
++	}
+ 	memcpy(&n, b + vec, 4);
+ 	for (uint32_t e = 0; e < n && count < max && HM_FITS(vec + 4 + 4 * e, 4); e++) {
+ 		uint64_t et = follow(vec + 4 + 4 * e), fi, ft, fv;
+@@ -4023,7 +4051,13 @@
+ 		if (ft == 0 || fv == 0) continue;
+ 		if (fi != 0 && HM_FITS(fi, 2)) memcpy(&index, b + fi, 2);
+ 		bytes = hm_data_type_bytes((MTLDataType)b[ft]);
+-		if (bytes == 0 || !HM_FITS(fv, bytes)) continue;
++		if (bytes == 0 || !HM_FITS(fv, bytes)) {
++			/* the types the scalar table does not know (a struct, a visible function table): the entry is
++			 * dropped here, which used to be silent -- the folded constants then read their defaults */
++			hm_print("an AIRC entry of type %u for index %u (%u bytes at %llu) was skipped in %s: the constants the pipeline "
++				 "gives are short of it\n", b[ft], index, bytes, (unsigned long long)fv, who ? who : "?");
++			continue;
++		}
+ 		out[count].index = index;
+ 		hm_constant_bits(&out[count], b + fv, bytes);
+ 		count++;
+@@ -4044,11 +4078,20 @@
+ 			const void *bytes = NULL;
+ 			size_t size = 0;
+ 			dispatch_data_t map = dispatch_data_create_map(script, &bytes, &size);
+-			unsigned n = hm_script_constants(bytes, size, out, max);
++			unsigned n = hm_script_constants(bytes, size, out, max, [[function name] UTF8String]);
+ 
  			dispatch_release(map);
  			HM_ONCE("function constants: %s was specialised by a script of %zu bytes giving %u values (the first such function)\n",
  				[[function name] UTF8String], size, n);
@@ -16,7 +81,7 @@
  			return n;
  		}
  	}
-@@ -4649,6 +4658,23 @@
+@@ -4649,6 +4692,23 @@
  			hm_print("linked %s (%p) in %.1f ms for pixel format %u: the vertex stage binds %u resources, the fragment stage %u; fragment "
  				 "constants not 0:%s\n", arcturus_engine_program_name(program), (void *)program, (hm_now() - linkBegan) * 1e3, format,
  				 arcturus_engine_program_resource_count(program, 0), arcturus_engine_program_resource_count(program, 1), [set UTF8String]);
