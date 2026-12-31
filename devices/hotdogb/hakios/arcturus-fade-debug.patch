@@ -20,12 +20,12 @@
 +		BOOL said = NO;
 +
 +		for (unsigned i = 0; i < 8; i++) {
-+			if (dumped[i].size == size) {
++			if (dumped[i] == size) {
 +				said = YES;
 +				break;
 +			}
-+			if (dumped[i].size == 0) {
-+				dumped[i].size = size;
++			if (dumped[i] == 0) {
++				dumped[i] = size;
 +				break;
 +			}
 +		}
