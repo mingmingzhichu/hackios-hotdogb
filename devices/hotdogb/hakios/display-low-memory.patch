@@ -1,0 +1,242 @@
+--- a/drivers/iokit/MiniIOSurface.cpp
++++ b/drivers/iokit/MiniIOSurface.cpp
+@@ -12,6 +12,7 @@
+ 
+ #include <IOKit/IOLib.h>
+ #include <pexpert/pexpert.h>
++#include <pexpert/arm64/boot.h>
+ #include <IOKit/IOLocks.h>
+ #include <IOKit/IOKitKeys.h>
+ #include <IOKit/IOMemoryDescriptor.h>
+@@ -272,11 +273,102 @@
+ static uint32_t gScanoutWidth, gScanoutHeight;
+ static IOLock * gScanoutLock;
+ static struct {
+-	IOBufferMemoryDescriptor *      memory;
++	IOMemoryDescriptor *            memory;
++	uint8_t *                       kva;           /* where the kernel sees it (cached) */
+ 	uint64_t                        phys;
++	uint32_t                        idle;          /* references on memory while only this place holds it */
+ 	bool                            busy;
+ 	bool                            lingering;     /* let go by its surface while somebody else still held the memory */
+ } gScanoutSlot[SCANOUT_SLOTS];
++
++/*
++ * The display's low memory: the kernel's window begins at boot_args.physBase and the kernel image sits
++ * some 48 MB above it (physBase + vm_kernel_stext - virtBase; hotdogb: 0xF4000000..0xF7004000).  That
++ * RAM is below 4 GB -- the display controller takes 32-bit addresses -- and lies below topOfKernelData,
++ * outside the pages the VM hands out: nothing allocates it.  Every IOBufferMemoryDescriptor request for
++ * a piece below 4 GB failed once the window was laid out so (gpu15..gpu28: "scanout: no piece 0 of
++ * 5904 KB below 4 GB"; flip buffers too: "no 10240 KB in one piece below 4 GB").  Hand it out ourselves
++ * as fixed physical pieces: the window server's scanout surfaces and the flip buffers.
++ */
++extern "C" vm_offset_t vm_kernel_stext;
++static IOLock * gLowLock;
++static uint64_t gLowNext, gLowEnd;
++
++static bool
++displayLowInit(void)
++{
++	boot_args * ba = (boot_args *) PE_state.bootArgs;
++	uint64_t start, end, kernel;
++
++	if (gLowLock != NULL) {
++		return gLowNext < gLowEnd;
++	}
++	if (ba == NULL || ba->physBase == 0 || ba->virtBase == 0) {
++		return false;
++	}
++	kernel = ba->physBase + ((uint64_t) vm_kernel_stext - ba->virtBase);
++	start = (ba->physBase + PAGE_MASK) & ~(uint64_t) PAGE_MASK;
++	end = (kernel - 0x100000ULL) & ~(uint64_t) PAGE_MASK;      /* (a megabyte clear of the kernel image) */
++	if (end > 0x100000000ULL) {
++		end = 0x100000000ULL;
++	}
++	if (end <= start) {
++		return false;
++	}
++	gLowLock = IOLockAlloc();
++	if (gLowLock == NULL) {
++		return false;
++	}
++	gLowNext = start;
++	gLowEnd = end;
++	IOLog("MiniIOSurface: display low memory: %llu KB at %#llx..%#llx, below 4 GB in front of the kernel (physBase %#llx)\n",
++	    (unsigned long long) ((end - start) >> 10), (unsigned long long) start, (unsigned long long) end,
++	    (unsigned long long) ba->physBase);
++	return true;
++}
++
++/* A piece of that low memory, in one piece and below 4 GB; 0 if none is left.  *(descriptor) holds it (retained). */
++extern "C" uint64_t
++hakios_display_low_alloc(vm_size_t bytes, IOMemoryDescriptor ** descriptor, uint8_t ** kaddr)
++{
++	IOMemoryDescriptor * memory;
++	IOMemoryMap * map;
++	uint64_t at, end;
++
++	if (descriptor != NULL) {
++		*descriptor = NULL;
++	}
++	if (kaddr != NULL) {
++		*kaddr = NULL;
++	}
++	if (bytes == 0 || !displayLowInit()) {
++		return 0;
++	}
++	bytes = round_page(bytes);
++	IOLockLock(gLowLock);
++	at = (gLowNext + PAGE_MASK) & ~(uint64_t) PAGE_MASK;
++	end = at + bytes;
++	if (end < at || end > gLowEnd) {
++		IOLockUnlock(gLowLock);
++		return 0;
++	}
++	gLowNext = end;
++	IOLockUnlock(gLowLock);
++
++	memory = IOMemoryDescriptor::withAddressRange(at, bytes, kIODirectionInOut | kIOMemoryMapperNone, NULL);
++	map = memory != NULL ? memory->createMappingInTask(kernel_task, 0, kIOMapAnywhere) : NULL;
++	if (memory == NULL || map == NULL) {
++		OSSafeReleaseNULL(memory);
++		return 0;
++	}
++	if (descriptor != NULL) {
++		*descriptor = memory;           /* (the map is kept for good: the piece stays in use) */
++	}
++	if (kaddr != NULL) {
++		*kaddr = (uint8_t *) map->getVirtualAddress();
++	}
++	return at;
++}
+ 
+ static IOBufferMemoryDescriptor *
+ surfaceMemory(vm_size_t bytes)
+@@ -400,7 +492,7 @@
+ 		IOLockLock(gScanoutLock);
+ 		for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
+ 			if (gScanoutSlot[i].memory == memory) {
+-				if (memory->getRetainCount() == 2) {
++				if (memory->getRetainCount() == gScanoutSlot[i].idle + 1) {
+ 					gScanoutSlot[i].busy = false;
+ 				} else {
+ 					/*
+@@ -420,7 +512,7 @@
+ 		memory->release();
+ 		memory = NULL;
+ 	} else if (memory != NULL) {
+-		surfaceMemoryBack(memory);
++		surfaceMemoryBack((IOBufferMemoryDescriptor *) memory);
+ 		memory = NULL;
+ 	}
+ 	OSObject::free();
+@@ -440,18 +532,20 @@
+ 	}
+ 	gScanoutLock = IOLockAlloc();
+ 	for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
+-		IOBufferMemoryDescriptor * memory = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+-		    kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, 0x00000000fffff000ULL);
+-		uint64_t phys = memory != NULL ? memory->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
+-
+-		if (memory == NULL || phys == 0 || phys + bytes > 0x100000000ULL) {
+-			IOLog("MiniIOSurface: scanout: no piece %u of %lu KB below 4 GB (%s %#llx)\n", i, (unsigned long) (bytes >> 10),
+-			    memory == NULL ? "none given" : "given at", (unsigned long long) phys);
++		IOMemoryDescriptor * memory = NULL;
++		uint8_t * kva = NULL;
++		uint64_t phys = hakios_display_low_alloc(bytes, &memory, &kva);
++
++		if (memory == NULL || phys == 0 || kva == NULL || phys + bytes > 0x100000000ULL) {
++			IOLog("MiniIOSurface: scanout: no piece %u of %lu KB below 4 GB in the display low memory\n", i,
++			    (unsigned long) (bytes >> 10));
+ 			OSSafeReleaseNULL(memory);
+ 			break;
+ 		}
+ 		gScanoutSlot[i].memory = memory;
++		gScanoutSlot[i].kva = kva;
+ 		gScanoutSlot[i].phys = phys;
++		gScanoutSlot[i].idle = memory->getRetainCount();
+ 		made++;
+ 	}
+ 	IOLog("MiniIOSurface: scanout: %u pieces of %lu KB below 4 GB put aside for the window server's %ux%u frames, the first at %#llx\n",
+@@ -861,24 +955,26 @@
+ 			IOLockLock(gScanoutLock);
+ 			for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
+ 				/* (a piece whose last holder has let go since its surface did) */
+-				if (gScanoutSlot[i].busy && gScanoutSlot[i].lingering && gScanoutSlot[i].memory->getRetainCount() == 1) {
++				if (gScanoutSlot[i].busy && gScanoutSlot[i].lingering &&
++				    gScanoutSlot[i].memory->getRetainCount() == gScanoutSlot[i].idle) {
+ 					gScanoutSlot[i].busy = gScanoutSlot[i].lingering = false;
+ 					IOLog("MiniIOSurface: scanout: piece %u let go at last: given again\n", i);
+ 				}
+ 			}
+ 			for (unsigned i = 0; i < SCANOUT_SLOTS && s->memory == NULL; i++) {
+ 				if (gScanoutSlot[i].memory != NULL && !gScanoutSlot[i].busy &&
+-				    gScanoutSlot[i].memory->getCapacity() >= (vm_size_t) PAGE_SIZE + alloc) {
++				    gScanoutSlot[i].memory->getLength() >= (vm_size_t) PAGE_SIZE + alloc) {
+ 					gScanoutSlot[i].busy = true;
+ 					s->memory = gScanoutSlot[i].memory;
+ 					s->memory->retain();
+ 					s->scanoutPhys = gScanoutSlot[i].phys;
++					s->kbase = gScanoutSlot[i].kva;
+ 				}
+ 			}
+ 			IOLockUnlock(gScanoutLock);
+ 			if (s->memory != NULL) {
+-				bzero(s->memory->getBytesNoCopy(), (size_t) PAGE_SIZE + alloc);
+-				surfaceMemoryWriteBack(s->memory->getBytesNoCopy(), (vm_size_t) PAGE_SIZE + alloc);
++				bzero(s->kbase, (size_t) PAGE_SIZE + alloc);
++				surfaceMemoryWriteBack(s->kbase, (vm_size_t) PAGE_SIZE + alloc);
+ 			}
+ 			IOLog("MiniIOSurface: a %ux%u frame of the window server's (%u bytes): %s (%#llx)\n", width, height, alloc,
+ 			    s->scanoutPhys != 0 ? "in one piece, for the display controller" : "no piece put aside free, as any other",
+@@ -899,7 +995,9 @@
+ 		*error = kIOReturnNoMemory;
+ 		return NULL;
+ 	}
+-	s->kbase = (uint8_t *) s->memory->getBytesNoCopy();
++	if (s->scanoutPhys == 0) {
++		s->kbase = (uint8_t *) ((IOBufferMemoryDescriptor *) s->memory)->getBytesNoCopy();
++	}
+ 	s->values = OSDictionary::withCapacity(4);
+ 	s->kpixels = s->kbase + PAGE_SIZE;
+ 	if (wrapped != NULL) {
+--- a/drivers/iokit/MiniIOSurface.h
++++ b/drivers/iokit/MiniIOSurface.h
+@@ -115,7 +115,7 @@
+ public:
+ 	uint32_t                        sid;
+ 	uint32_t                        holders;        /* clients, send rights, kernel users */
+-	IOBufferMemoryDescriptor *      memory;         /* one page of shared state, then the pixels */
++	IOMemoryDescriptor *            memory;         /* one page of shared state, then the pixels (physical piece for scanout) */
+ 	uint8_t *                       kbase;          /* the same, in the kernel */
+ 	/*
+ 	 * ... unless the surface was made around memory its maker has already (IOSurfaceAddress):
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -22,6 +22,8 @@
+ #include <libkern/c++/OSArray.h>
+ #include <libkern/c++/OSBoolean.h>
+ #include <libkern/c++/OSString.h>
++
++extern "C" uint64_t hakios_display_low_alloc(vm_size_t bytes, IOMemoryDescriptor ** descriptor, uint8_t ** kaddr);
+ #include <libkern/c++/OSSymbol.h>
+ #include <libkern/c++/OSCollectionIterator.h>
+ #include <kern/thread_call.h>
+@@ -1249,15 +1251,12 @@
+ 	 * first flips: an underrun at the interface, and flipping is undone, the firmware's buffer shown again.)
+ 	 */
+ 	for (unsigned i = 1; i < count; i++) {
+-		fFlipMemory[i] = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+-		    kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMapWriteCombineCache, frame, 0x00000000fffff000ULL);
+-		fFlipPhys[i] = fFlipMemory[i] != NULL ? fFlipMemory[i]->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
+-		fFlipVirt[i] = fFlipMemory[i] != NULL ? (uint8_t *) fFlipMemory[i]->getBytesNoCopy() : NULL;
++		fFlipMemory[i] = NULL;
++		fFlipPhys[i] = hakios_display_low_alloc(frame, NULL, &fFlipVirt[i]);
+ 		if (fFlipVirt[i] == NULL || fFlipPhys[i] == 0 || fFlipPhys[i] + frame > 0x100000000ULL) {
+ 			IOLog("MiniIOMobileFramebuffer: flipping: no %zu KB in one piece below 4 GB for buffer %u (%#llx)%s\n", frame >> 10, i,
+ 			    (unsigned long long) fFlipPhys[i], scanSlots != 0 ? ": the window server's frames shown as they are, and the firmware's "
+ 			    "buffer" : ": the firmware's buffer alone (flushed and started each frame)");
+-			OSSafeReleaseNULL(fFlipMemory[i]);
+ 			fFlipVirt[i] = NULL;
+ 			fFlipPhys[i] = 0;
+ 			count = i;

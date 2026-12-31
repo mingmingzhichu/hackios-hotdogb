@@ -94,3 +94,11 @@ loader-usb-rearm.patch
 # last submissions did (the CMU busy counter) and drops to the lowest level after 3 s idle; a touch or the
 # next submission brings the top back, the thermal step caps the ceiling (from nabu's adreno.c).
 adreno-dcvs.patch
+
+# Display low memory: the kernel's window begins at physBase and the kernel image sits above it, so the
+# 48 MB in front of the image are below 4 GB but outside the VM's pages: every IOBufferMemoryDescriptor
+# request for display memory below 4 GB fails ("scanout: no piece 0 of 5904 KB below 4 GB", gpu15..gpu28;
+# flip buffers too). Hand those pieces out directly (MiniIOSurface: the window server's scanout surfaces
+# and flip buffers), mapped cached, so the display controller can fetch frames itself and the 10 ms CPU
+# composition copy goes away.
+display-low-memory.patch
