@@ -16,6 +16,30 @@
  			return n;
  		}
  	}
+@@ -4649,6 +4658,23 @@
+ 			hm_print("linked %s (%p) in %.1f ms for pixel format %u: the vertex stage binds %u resources, the fragment stage %u; fragment "
+ 				 "constants not 0:%s\n", arcturus_engine_program_name(program), (void *)program, (hm_now() - linkBegan) * 1e3, format,
+ 				 arcturus_engine_program_resource_count(program, 0), arcturus_engine_program_resource_count(program, 1), [set UTF8String]);
++			/* the resources' Metal indices (kind/index/bytes): what the application binds by, against what the draw
++			 * lines show bound -- the faded glass' backdrop texture was bound by the client at its reflected index
++			 * while the compiled variant kept it nowhere, so every glass surface sampled the null texture */
++			NSMutableString *rs = [NSMutableString string];
++
++			for (unsigned st = 0; st < 2; st++) {
++				unsigned n = arcturus_engine_program_resource_count(program, st);
++
++				[rs appendFormat:@" %s:", st == 0 ? "vs" : "fs"];
++				for (unsigned i = 0; i < n; i++) {
++					unsigned kind = 0, index = 0, bytes = 0;
++
++					if (arcturus_engine_program_resource(program, st, i, &kind, &index, &bytes) == 0)
++						[rs appendFormat:@" %u@%u/%u", kind, index, bytes];
++				}
++			}
++			hm_print("linked %s resources:%s\n", arcturus_engine_program_name(program), [rs UTF8String]);
+ 		}
+ 	}
+ 	{
 --- a/graphics/arcturus/src/render.cpp
 +++ b/graphics/arcturus/src/render.cpp
 @@ -4186,6 +4186,10 @@
