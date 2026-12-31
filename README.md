@@ -10,20 +10,20 @@ XNU 12377（xnu-12377.121.6）+ Darwin 27.2（24B119）用户空间，全程在�
 > 上游默认分支 `common`；老一代 `main` 分支的 `xnuloader/` 不用。参照的兄弟机型是 `raphael`
 > （Redmi K20 Pro，同 SM8150），思路照它，地址和配置全部取自本机的 `xbl.img` / `boot_a.img`。
 
-## 当前状态（2026-12-30）
+## 当前状态（2026-12-31）
 
 | 阶段 | 状态 |
 |---|---|
 | 硬件取证（GIC / 定时器 / CPU 拓扑 / 帧缓存 / UEFI FD 区 / DTB） | 完成，见 [docs/ANALYSIS.md](docs/ANALYSIS.md) |
 | UEFI 构建与启动（`build-uefi.yml`） | 通过：`SILICIUM_UEFI.fd` 3 MB；SimpleFbDxe 出 GOP；BDS → `XnuLoaderMain` → XNU payload |
-| 内核 / loader / 注入库 / 小镜像（`build-kernel.yml`） | 通过：kernel、loader、`hotdogb-payload`、27 个 24B119 注入库、`stage0/init/child/to_bench`（smallimage） |
+| 内核 / loader / 注入库 / 小镜像（`build-kernel.yml`） | 通过：kernel、loader、`hotdogb-payload`、27 个 24B119 注入库、`stage0/init/child`（smallimage） |
 | 内存窗口 | loader `choose_window()` 合并相邻空闲段 → **6.19 GiB 窗口**（`0xF4000000..0x280000000`），内核 `memSize 6335 MB`；镜像驻留区 5.31 GiB |
 | 内核启动 | 通过：31 个 launchd boot task 全部通过，`Early boot complete`，`exec /sbin/launchd.darwin` |
-| 用户空间 | 通过：完整 `--prune` 系统镜像（4.60 GB，分片上传）+ 小镜像（`/hakios`：注入库、`ArcturusEngine`、`to_bench`）到 SpringBoard 桌面；Wi-Fi 4-way 握手后数据面（deauth reason 6）仍待解 |
-| 图形 | Arcturus Engine（原生 Metal，GMEM）；90 Hz 面板切换可用（`panel: timing switched`、`CA_HEARTBEAT_RATE=90`）；已知问题：新分层图标（Health/Wallet/Settings/Games）发淡，shader 编译 warm-up ~42 s（seed 缓存链路 in progress） |
+| 用户空间 | 通过：完整 `--prune` 系统镜像（4.60 GB，分片上传）+ 小镜像（`/hakios`：注入库、`ArcturusEngine`）到 SpringBoard 桌面；Wi-Fi 4-way 握手后数据面（deauth reason 6）仍待解 |
+| 图形 | Arcturus Engine（原生 Metal，GMEM）；90 Hz 面板切换可用（`panel: timing switched`、`CA_HEARTBEAT_RATE=90`）；显示扫描模型默认关闭、由 `refreshHz()` 定时 vsync（`display-scan-tear-opt.patch`），帧率 79–86 fps；scanout 直出低 4 GB 内存修复（`display-low-memory.patch`）构建验证中。已知问题：新分层图标（Health/Wallet/Settings/Games）发淡；每帧仍有约 11 ms CPU 合成拷贝（等 scanout 生效）；无 seed 时 warm-up 约 42 s（stage 缓存种子路线已放弃） |
 | 硬件驱动 | 显示/背光、触摸（Synaptics S3706A）、按键、电池、热控（默认 90/82/100 °C）、cpufreq/ddr、ADSP/音频/扬声器、haptic、Wi-Fi（部分）、`adreno_dcvs=1`（已移植）；`cam`/`battmgr` 默认关 |
 
-注：`to_bench` 必须带 `CS_ADHOC` 签名（`.hk-adhocsign.py`），否则 launchd 报 `unexpected exec of non-platform binary` 并 userspace panic（见 `.hk-a640/Documentation/darwin26-boot.md` 第 6 条）。
+注：stage 缓存种子（`to_bench` / `cacheseed`）路线已放弃（2026-12-31，后续以固化系统镜像为目标），`to_bench` 已从 CI 小镜像构建中移除；今后 `/hakios` 下的自编程序若要由 launchd 启动，必须带 `CS_ADHOC` 签名（`.hk-adhocsign.py`），否则报 `unexpected exec of non-platform binary` 并 userspace panic（见 `.hk-a640/Documentation/darwin26-boot.md` 第 6 条）。
 
 ## CI
 
