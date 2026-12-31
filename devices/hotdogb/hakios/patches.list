@@ -120,3 +120,7 @@ display-low-memory.patch
 # the refresh timer never started: CoreAnimation committed on its own ~87 ms events, 11 fps with the
 # GPU idle (gpu42b). Widen the table and give types 5, 7 and 9 the same refresh beat.
 display-vsync-timer.patch
+# System cache: the CPU slice (LLCC_CPUSS) was listed at 768 KiB where Linux's llcc-sm8150 and the
+# Pixel 4 XL port give it the slice's full 3072 KiB -- a 4 MiB line at 53 ns against 125 ns, +6-7%
+# of Settings over fourteen on-off turns there. Run it with llcc=2.
+llcc-cpu-cache.patch

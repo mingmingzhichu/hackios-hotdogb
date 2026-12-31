@@ -1,0 +1,13 @@
+diff --git a/drivers/board/cpufreq.c b/drivers/board/cpufreq.c
+index 6e6aace..12fdf82 100644
+--- a/drivers/board/cpufreq.c
++++ b/drivers/board/cpufreq.c
+@@ -274,7 +274,7 @@ static const struct llcc_slice {
+ 	uint8_t id, priority, fixed, retain, activate;
+ 	uint16_t kb;
+ } llcc_slices[] = {
+-	{ 1, 1, 0, 1, 1, 768 },         /* CPUSS: the processors */
++	{ 1, 1, 0, 1, 1, 3072 },        /* CPUSS: the processors, the whole slice (Linux's llcc-sm8150 gives it 3072 too; the Pixel 4 XL port measured +6-7% of Settings over fourteen on-off turns, a 4 MiB chase at 53 ns against 125 ns) */
+ 	{ 11, 1, 1, 1, 0, 256 },        /* GPUHTW: the GPU's SMMU table walks */
+ 	{ 12, 1, 0, 1, 0, 512 },        /* GPU */
+ 	{ 13, 1, 1, 0, 1, 256 },        /* MMUHWT: the system SMMU's table walks */
