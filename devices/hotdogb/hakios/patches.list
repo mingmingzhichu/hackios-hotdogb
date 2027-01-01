@@ -126,3 +126,8 @@ display-vsync-timer.patch
 # an SM8250 and refused this SM8150 (the very chip the slice table was written for); the SM8150's
 # OSM address is let in now. Run it with llcc=2.
 llcc-cpu-cache.patch
+# Wi-Fi join: an authentication answer that came late (the access point answers again for every copy
+# of the request the firmware put on the air) answered for the association wait -- ANSWER_AUTHENTICATED
+# is neither ANSWER_ASSOCIATED nor ANSWER_NONE, and read as a refusal with status 0, station 0, no
+# elements (gpu46, and the like from 12-28). Ignored once the station is past authentication.
+wcn3990/wifi-late-auth.patch

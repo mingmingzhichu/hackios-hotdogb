@@ -1,0 +1,16 @@
+--- a/kernel/lx/ath10k-port/src/lx_80211.c
++++ b/kernel/lx/ath10k-port/src/lx_80211.c
+@@ -926,6 +926,13 @@
+ 			memcpy(radio->auth_frame, f + 26, length - 26); radio->auth_length = length - 26;
+ 			lx_os_wakeup(&radio->auth_length); lx_os_unlock(); return;
+ 		}
++		/* an answer of the authentication that came late: the access point answers again for every copy of the
++		 * request the firmware put on the air, and one was still on its way while the association was waited
++		 * for. Taken now it answers for the association -- ANSWER_AUTHENTICATED is neither its ANSWER_ASSOCIATED
++		 * nor ANSWER_NONE, and its status 0, station 0 and no elements read as a refusal (gpu46). */
++		if (radio->reached >= IEEE80211_STA_AUTH) {
++			return;
++		}
+ 		status = f[28] | f[29] << 8;
+ 		answer = (f[26] | f[27] << 8) != 2 ? ANSWER_NONE : status == 0 ? ANSWER_AUTHENTICATED : ANSWER_REFUSED;
+ 	} else if (f[0] == 0x10 && length >= 30) {	/* association response: capabilities, status, our number, elements */
