@@ -3182,21 +3182,25 @@ rmtfs_load(void)
  * window in the unused CDSP reservation.
  */
 
+/*
+ * A piece of the loader's lowdma reservation below 4 GiB (boot-arg lowdma=, lowdma_mb=): the
+ * display's MiniIOSurface.cpp hands it out, because the VM's own free memory below 4 GiB is
+ * never in one piece this big on hotdogb ("scanout: no piece 0 of 5904 KB below 4 GB").
+ * Returns its physical address, 0 when none is left; *(descriptor) keeps it.
+ */
+extern uint64_t hakios_display_low_alloc(vm_size_t bytes, void **descriptor, uint8_t **kaddr);
+
 static bool
 rmtfs_buffer_make(void)
 {
 	kern_return_t kr = KERN_SUCCESS;
+	static void *low_piece;         /* the lowdma piece, held for good */
 
 	if (rmtfs_window != NULL) {
 		return true;
 	}
 	rmtfs_buffer_size = RMTFS_NABU_SIZE;
-	/*
-	 * One kernel page on each side stays HLOS-only, including on 16 KiB XNU. The contiguous
-	 * allocation can come up short while the system is still busy booting (hotdogb: 3 MiB
-	 * below 4 GiB, the range the modem's 32-bit addresses reach): wait a little and ask again.
-	 */
-	for (unsigned attempt = 0; attempt < 40; attempt++) {
+	for (unsigned attempt = 0; attempt < 8; attempt++) {
 		if (attempt != 0) {
 			sleep_ms(50);
 		}
@@ -3207,30 +3211,27 @@ rmtfs_buffer_make(void)
 			break;
 		}
 	}
-	if (kr != KERN_SUCCESS) {
-		printf("rmtfs: %u bytes below 4 GiB could not be had (kmem_alloc_contig %d, 40 tries); asking without the limits\n",
-		    rmtfs_buffer_size, kr);
-		kr = kmem_alloc_contig(kernel_map, &rmtfs_nabu_allocation, rmtfs_buffer_size + 2 * PAGE_SIZE,
-		    PAGE_MASK, 0, 0, KMA_KOBJECT | KMA_ZERO, VM_KERN_MEMORY_IOKIT);
-		if (kr != KERN_SUCCESS) {
-			printf("rmtfs: kmem_alloc_contig without limits failed too: %d\n", kr);
-			return false;
-		}
-		if (kvtophys(rmtfs_nabu_allocation + PAGE_SIZE) + rmtfs_buffer_size > 0x100000000ull) {
-			printf("rmtfs: the buffer at %#llx is above 4 GiB, out of the modem's reach\n",
-			    (unsigned long long)kvtophys(rmtfs_nabu_allocation + PAGE_SIZE));
-			kmem_free(kernel_map, rmtfs_nabu_allocation, rmtfs_buffer_size + 2 * PAGE_SIZE);
-			return false;
-		}
-	}
-	vm_offset_t start = rmtfs_nabu_allocation + PAGE_SIZE;
+	if (kr == KERN_SUCCESS) {
+		vm_offset_t start = rmtfs_nabu_allocation + PAGE_SIZE;
 
-	FlushPoC_DcacheRegion(start, rmtfs_buffer_size);
-	rmtfs_buffer_pa = kvtophys(start);
+		FlushPoC_DcacheRegion(start, rmtfs_buffer_size);
+		rmtfs_buffer_pa = kvtophys(start);
+	} else {
+		uint64_t at = hakios_display_low_alloc(rmtfs_buffer_size, &low_piece, NULL);
+
+		printf("rmtfs: %u bytes below 4 GiB not in the VM's reach (kmem_alloc_contig %d); the loader's lowdma gives %#llx\n",
+		    rmtfs_buffer_size, kr, (unsigned long long)at);
+		if (at == 0 || (at & PAGE_MASK) != 0 || at + rmtfs_buffer_size > 0x100000000ull) {
+			return false;
+		}
+		rmtfs_buffer_pa = at;
+	}
 	rmtfs_window = (volatile uint8_t *)ml_io_map_unmappable((vm_offset_t)rmtfs_buffer_pa, rmtfs_buffer_size, VM_WIMG_WCOMB);
 	if (rmtfs_window == NULL) {
 		printf("rmtfs: shared buffer at %#llx cannot be mapped\n", rmtfs_buffer_pa);
-		rmtfs_release();
+		if (rmtfs_nabu_allocation != 0) {
+			rmtfs_release();
+		}
 		return false;
 	}
 	rmtfs_buffer = (vm_offset_t)rmtfs_window;
@@ -3239,7 +3240,7 @@ rmtfs_buffer_make(void)
 	}
 	settle();
 	printf("rmtfs: %u bytes at %#llx (%s)\n", rmtfs_buffer_size, rmtfs_buffer_pa,
-	    "guarded allocation for stock Nabu rmtfs");
+	    rmtfs_nabu_allocation != 0 ? "guarded allocation for stock Nabu rmtfs" : "piece of the loader's lowdma below 4 GiB");
 	return true;
 }
 
@@ -3332,11 +3333,13 @@ rmtfs_release(void)
 	if (link_runs || (rmtfs_shared && !rmtfs_share(false))) {
 		return false;
 	}
-	if (rmtfs_nabu_allocation != 0) {
+	if (rmtfs_nabu_allocation != 0 || rmtfs_window != NULL) {
 		if (rmtfs_buffer != 0) {
 			ml_io_unmap(rmtfs_buffer, rmtfs_buffer_size);
 		}
-		kmem_free(kernel_map, rmtfs_nabu_allocation, rmtfs_buffer_size + 2 * PAGE_SIZE);
+		if (rmtfs_nabu_allocation != 0) {
+			kmem_free(kernel_map, rmtfs_nabu_allocation, rmtfs_buffer_size + 2 * PAGE_SIZE);
+		}
 		rmtfs_nabu_allocation = rmtfs_buffer = 0;
 		rmtfs_window = NULL;
 		rmtfs_buffer_pa = 0;
