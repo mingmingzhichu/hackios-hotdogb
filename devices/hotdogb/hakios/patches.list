@@ -151,3 +151,7 @@ gpu-spare-small.patch
 # with its time, and the scan/join/leave/power asks (10/19/20/22) are said with theirs too; how requests
 # are answered is unchanged. (for the wait between tapping a network and the passphrase box)
 apple80211-slow-requests.patch
+# The display's software composition mixes two rows and stretches a row to the panel: four pixels at a
+# time with NEON, bit for bit as blend() (coral 0062, the general part; the panel's Device mapping
+# takes the aligned 16-byte stores the same).
+display-neon-blend.patch

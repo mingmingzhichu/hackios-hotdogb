@@ -1,0 +1,27 @@
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -514,7 +514,11 @@
+ 
+ #define SPSR_INTERRUPTS_ENABLED(x) (!(x & DAIF_FIQF))
+ 
+-#if HAS_ARM_FEAT_SSBS2
++/* (coral 0088: the generic machine is built for no particular chip, so a load waited there for every older store
++ * whose address was not known yet, in the kernel and in every program. Cores from the Cortex-A55 and A76 on have the
++ * bit that lets it go ahead, others ignore it. The two instructions for it (HAS_ARM_FEAT_SSBS2) are not needed for
++ * this: an exception takes it from SCTLR_EL1.DSSBS and a return to a program from its saved state.) */
++#if HAS_ARM_FEAT_SSBS2 || defined(ARM64_BOARD_CONFIG_BCM2837)
+ #define PSR64_SSBS_U32_DEFAULT  PSR64_SSBS_32
+ #define PSR64_SSBS_U64_DEFAULT  PSR64_SSBS_64
+ #define PSR64_SSBS_KRN_DEFAULT  PSR64_SSBS_64
+@@ -755,7 +759,11 @@
+ #define SCTLR_DSSBS_DEFAULT       SCTLR_DSSBS
+ #else
+ #define SCTLR_EIS_DEFAULT         (SCTLR_EIS)
++#ifdef ARM64_BOARD_CONFIG_BCM2837
++#define SCTLR_DSSBS_DEFAULT       SCTLR_DSSBS   /* (coral 0088: see PSR64_SSBS_U64_DEFAULT) */
++#else
+ #define SCTLR_DSSBS_DEFAULT       (0)
++#endif
+ #endif
+ 
+ #if ERET_IS_NOT_CONTEXT_SYNCHRONIZING

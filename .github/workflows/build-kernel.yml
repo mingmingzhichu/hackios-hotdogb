@@ -127,6 +127,9 @@ jobs:
           # cores, interactive work on the big ones. The hotdogb patch list only sees the hakios tree,
           # which has no osfmk/: it is applied here, to the assembled tree's osfmk/kern/sched_clutch.c.
           (cd "$XNU_SRC" && patch -p1 < "$D/osfmk-sched-homes.patch")
+          # Store-bypass default (coral 0088): the generic BCM2837 build waited for every older store
+          # on a load; Cortex-A55/A76 have SSBS, so a load may go ahead (osfmk/arm64/proc_reg.h).
+          (cd "$XNU_SRC" && patch -p1 < "$D/osfmk-store-bypass.patch")
           python3 "$D/loader-hv.py" "$PWD"
           # The watcher core reads loader_live.heartbeat through its cache; drop the line before
           # each look, or a live kernel is taken for a hung one 50 s in and the log stops there.
