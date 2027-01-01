@@ -159,3 +159,7 @@ display-neon-blend.patch
 # the presented time for the next deadline, so every deadline was in the past. It carries the panel's
 # period now (coral 0062; ios-flame had the same bug with a zero).
 display-vsync-period.patch
+# The sound feeder looked every 2 ms for a period the DSP has given back and the watcher every 5 ms
+# for sound to start the amplifiers; both wait on the event now, rung by the done event and by
+# darwin_sink when sound comes (coral 0087, wait-for-the-ring, the sound part).
+sound-waits-on-events.patch
