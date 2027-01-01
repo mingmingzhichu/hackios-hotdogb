@@ -1,0 +1,111 @@
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -1379,6 +1379,9 @@ sched_clutch_bucket_init(
+ 	queue_init(&clutch_bucket->scb_thread_timeshare_queue);
+ }
+ 
++/* Coral: the small cores, once they are known and coral_homes is not 0. Else -1. */
++static int coral_small_pset = -1;
++
+ /*
+  * sched_clutch_bucket_group_init()
+  *
+@@ -1390,6 +1393,9 @@ sched_clutch_bucket_group_init(
+ 	sched_clutch_t clutch,
+ 	sched_bucket_t bucket)
+ {
++	/* Coral: utility and background work is at home on the small cores, see sched_edge_cpu_init_completed() */
++	const pset_id_t home = coral_small_pset >= 0 && bucket >= TH_BUCKET_SHARE_UT ? (pset_id_t)coral_small_pset : sched_boot_pset->pset_id;
++
+ 	bzero(clutch_bucket_group, sizeof(struct sched_clutch_bucket_group));
+ 	clutch_bucket_group->scbg_bucket = bucket;
+ 	clutch_bucket_group->scbg_clutch = clutch;
+@@ -1401,7 +1407,7 @@ sched_clutch_bucket_group_init(
+ 
+ 	os_atomic_store(&clutch_bucket_group->scbg_timeshare_tick, 0, relaxed);
+ 	os_atomic_store(&clutch_bucket_group->scbg_pri_shift, INT8_MAX, relaxed);
+-	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, sched_boot_pset->pset_id, relaxed);
++	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, home, relaxed);
+ 	/*
+ 	 * All thread groups should be initialized to be interactive; this allows the newly launched
+ 	 * thread groups to fairly compete with already running thread groups.
+@@ -4685,7 +4691,10 @@ sched_edge_pset_peek_steal_possible(
+ static inline bool
+ sched_edge_crosses_perf_islands(processor_set_t src, processor_set_t dst, sched_clutch_edge edge)
+ {
+-	return (src->pset_id != dst->pset_id) && (edge.sce_migration_weight > 0) && (src->pset_type == dst->pset_type);
++	/* Coral: nor does an idle small core take at once what may leave the big ones only after a wait. Without this the weight
++	 * counted for nothing whenever a small core was idle, and Settings was on one in every second frame (run 260). */
++	return (src->pset_id != dst->pset_id) && (edge.sce_migration_weight > 0) &&
++	       (src->pset_type == dst->pset_type || coral_small_pset >= 0);
+ }
+ 
+ #endif /* CONFIG_SCHED_PERF_ISLANDS */
+@@ -6330,6 +6339,50 @@ sched_edge_pset_made_schedulable(
+ #endif /* !SCHED_TEST_HARNESS */
+ 
+ 
++/*
++ * Coral: what Apple's cluster policy (CLPC) says on an iPhone and nobody said here. Every thread was at home on the big
++ * cores, so they were crowded, and one that found 64 us of work ahead of it there went to a small core. An app's drawing
++ * thread was on 4.2 cores in each frame of 11 ms and on a small one in 40 frames of 100 (run 259): cold caches every time,
++ * 0.39 instructions a clock, and a small core is five times slower for it.
++ * Now utility and background work is at home on the small cores. What someone waits for leaves the big ones only when it
++ * would wait there for longer than what a small core costs it. Background work never goes to the big ones, utility work
++ * when it is late. Weights are microseconds. Boot argument coral_homes=0: as before.
++ */
++static void
++coral_homes_init(void)
++{
++	uint32_t homes = 1;
++	PE_parse_boot_argn("coral_homes", &homes, sizeof(homes));
++	if (homes == 0 || sched_boot_pset->pset_type != PSET_AMP_P) {
++		return;
++	}
++	for (int pset_id = 0; pset_id < sched_num_psets; pset_id++) {
++		if (pset_for_id(pset_id)->pset_type == PSET_AMP_E) {
++			coral_small_pset = pset_id;
++			break;
++		}
++	}
++}
++
++static sched_clutch_edge
++coral_edge(processor_set_t src, processor_set_t dst, sched_bucket_t bucket, sched_clutch_edge edge)
++{
++	if (coral_small_pset < 0) {
++		return edge;
++	}
++	if (src->pset_type == PSET_AMP_P && dst->pset_type == PSET_AMP_E) {
++		edge.sce_migration_weight = bucket <= TH_BUCKET_SHARE_IN ? 2000 : bucket == TH_BUCKET_SHARE_DF ? 500 : 64;
++		edge.sce_migration_allowed = 1;
++		edge.sce_steal_allowed = 1;
++	} else if (src->pset_type == PSET_AMP_E && dst->pset_type == PSET_AMP_P) {
++		/* (what is allowed for one kind of work has to be for every more urgent one: sched_edge_config_verify()) */
++		edge.sce_migration_weight = bucket == TH_BUCKET_SHARE_UT ? 4000 : 0;
++		edge.sce_migration_allowed = bucket != TH_BUCKET_SHARE_BG;
++		edge.sce_steal_allowed = bucket != TH_BUCKET_SHARE_BG;
++	}
++	return edge;
++}
++
+ /*
+  * sched_edge_cpu_init_completed()
+  *
+@@ -6339,6 +6392,7 @@ sched_edge_pset_made_schedulable(
+ static void
+ sched_edge_cpu_init_completed(void)
+ {
++	coral_homes_init();
+ 	/* Now that all cores have registered, compute bitmaps for different core types */
+ 	for (int pset_id = 0; pset_id < sched_num_psets; pset_id++) {
+ 		processor_set_t pset = pset_for_id(pset_id);
+@@ -6450,6 +6504,7 @@ sched_edge_cpu_init_completed(void)
+ 				 * values when deciding to enforce performance islands for certain buckets.
+ 				 */
+ #endif /* CONFIG_SCHED_PERF_ISLANDS */
++				edge_config = coral_edge(src_pset, dst_pset, bucket, edge_config);
+ 				sched_edge_config_set(src_pset_id, dst_pset_id, bucket, edge_config);
+ 				if (edge_config.sce_migration_allowed) {
+ 					src_pset->max_parallel_cores[bucket] += dst_pset->cpu_set_count;

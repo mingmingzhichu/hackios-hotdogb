@@ -1,0 +1,90 @@
+--- a/drivers/board/adsp.c
++++ b/drivers/board/adsp.c
+@@ -475,6 +475,15 @@
+ static bool doorbell_irq_attached;
+ static uint32_t doorbell_irq_glink, doorbell_irq_smp2p;     /* rings taken in interrupt context, not counted yet */
+ 
++/* rung when the DSP wrote (its two doorbell interrupts) or another thread took a packet out of its queue */
++static volatile uint32_t link_rings;
++static void
++link_ring(void)
++{
++	__atomic_fetch_add(&link_rings, 1, __ATOMIC_RELAXED);
++	thread_wakeup((event_t)&link_rings);
++}
++
+ static void
+ doorbell_interrupt(__unused void *context, uint32_t intid)
+ {
+@@ -483,6 +492,7 @@
+ 	} else {
+ 		os_atomic_inc(&doorbell_irq_smp2p, relaxed);
+ 	}
++	link_ring();
+ }
+ 
+ static bool
+@@ -2192,6 +2202,9 @@
+ 					}
+ 				}
+ 			}
++		}
++		if (current_thread() != link_thread_is) {
++			link_ring();		/* (it is the link thread that hands it on) */
+ 		}
+ 	}
+ }
+@@ -3097,12 +3110,27 @@
+ 	struct smp2p words, last;
+ 	struct glink_packet *packet;
+ 	bool gave_up = false;
++	uint32_t seen;
+ 
+ 	link_thread_is = current_thread();
+ 	bzero(&last, sizeof(last));
+ 	dsp_words(&last);
++	seen = link_rings;
+ 	while (link_wanted) {
+-		sleep_us(1000);
++		/* (Coral 0087: rung by the two doorbell interrupts and by glink_pump when another thread took a packet;
++		 * a look every 100 ms remains for a ring that is lost. Without the interrupts, as before: 1 ms) */
++		if (doorbell_irq_attached) {
++			assert_wait_timeout((event_t)&link_rings, THREAD_UNINT, 100, NSEC_PER_MSEC);
++			if (link_rings != seen || !link_wanted) {
++				clear_wait(current_thread(), THREAD_AWAKENED);
++			} else {
++				thread_block(THREAD_CONTINUE_NULL);
++			}
++		} else {
++			sleep_us(1000);
++		}
++		seen = link_rings;
++		__asm__ volatile ("dmb ish" ::: "memory");
+ 		doorbells();
+ 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
+ 			last = words;
+--- a/drivers/board/fastrpc.c
++++ b/drivers/board/fastrpc.c
+@@ -388,6 +388,7 @@
+ 		frpc.answers++;
+ 		__asm__ volatile ("dmb ish");
+ 		frpc.answered = true;
++		thread_wakeup((event_t)&frpc.answered);
+ 	} else if (frpc.strays++ < 8) {
+ 		tell("fastrpc: an answer for context %#llx (value %d) while %#llx is outstanding\n", context, value, frpc.context);
+ 	}
+@@ -456,7 +457,13 @@
+ 		if (!frpc.wanted || !hakios_adsp_fastrpc_open()) {
+ 			return ECANCELED;
+ 		}
+-		sleep_ms(1);
++		/* (Coral 0087: hakios_fastrpc_input() wakes this; 500 ms is the fallback when one was missed) */
++		assert_wait_timeout((event_t)&frpc.answered, THREAD_UNINT, 500, NSEC_PER_MSEC);
++		if (frpc.answered) {
++			clear_wait(current_thread(), THREAD_AWAKENED);
++		} else {
++			thread_block(THREAD_CONTINUE_NULL);
++		}
+ 	}
+ 	flush(pool, at);
+ 	for (uint32_t i = SCALARS_IN(scalars); i < n; i++) {

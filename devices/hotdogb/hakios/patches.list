@@ -131,3 +131,20 @@ llcc-cpu-cache.patch
 # is neither ANSWER_ASSOCIATED nor ANSWER_NONE, and read as a refusal with status 0, station 0, no
 # elements (gpu46, and the like from 12-28). Ignored once the station is past authentication.
 wcn3990/wifi-late-auth.patch
+# Display/GPU sync: show() looked for a surface's new submission every 200 us (a ring in a sleep) to
+# find it had not come yet; it waits on an event now, rung when BoardGPU names a surface by a
+# submission (coral 0092, a-drawn-surface-rings). The presenter is woken instead of polled.
+surface-drawn-wakeup.patch
+# adsp/fastrpc: the link thread looked every 1 ms (a thousand wakes a second out of its rest) for a
+# ring that the GLINK and SMP2P interrupts (already attached here) deliver; now it waits on an event
+# rung by those interrupts and by glink_pump when another thread took a packet, 100 ms as fallback
+# (coral 0087, wait-for-the-ring). fastrpc calls wait for hakios_fastrpc_input()'s wakeup instead
+# of 1 ms sleeps (500 ms fallback).
+adsp-link-rings.patch
+# Scheduler: threads are at home on the cores that suit them (coral 0090, homes-for-threads): utility
+# and background work's preferred pset is the small cores, what someone waits for stays on the big
+# ones unless the wait would cost more than a small core (weights in us: P->E IN 2000, DF 500, other
+# 64; E->P UT 4000, BG never); and an idle small core no longer takes at once what may leave the big
+# ones only after a wait (coral_homes=0: as before). Coral measured Settings on a small core in 35%
+# of its frames instead of 45%.
+osfmk-sched-homes.patch

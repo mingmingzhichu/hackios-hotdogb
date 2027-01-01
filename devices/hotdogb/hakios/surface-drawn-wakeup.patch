@@ -1,0 +1,72 @@
+--- a/drivers/iokit/BoardGPU.cpp
++++ b/drivers/iokit/BoardGPU.cpp
+@@ -39,6 +39,7 @@
+ #include <IOKit/IOBufferMemoryDescriptor.h>
+ #include <IOKit/IOSubMemoryDescriptor.h>
+ #include <kern/clock.h>
++#include <kern/thread.h>
+ #include <mach/mach_time.h>
+ #include <mach/vm_param.h>
+ extern "C" void flush_dcache64(addr64_t addr, unsigned count, int phys);
+@@ -75,6 +76,9 @@
+ static void gpuSayWhose(void);
+ bool hakios_gpu_recover(void);
+ void hakios_gpu_stop(void);
++
++/* rung when a surface is named by a submission: the presenter may be waiting for it (MiniIOMobileFramebuffer show) */
++uint32_t hakios_surface_drawn;
+ 
+ void HakiosGPUStart(void);
+ void HakiosGPUStop(void);
+@@ -2294,6 +2298,7 @@
+ 			if (b->surface != NULL && ((flags & (MSM_SUBMIT_BO_WRITE | GPU_SUBMIT_BO_TRACK)) != 0 ||
+ 			    (flags & (MSM_SUBMIT_BO_READ | MSM_SUBMIT_BO_WRITE)) == 0)) {
+ 				b->surface->drawn = request->fence;
++				thread_wakeup((event_t)&hakios_surface_drawn);
+ 			}
+ 		}
+ 	}
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -27,6 +27,7 @@
+ #include <libkern/c++/OSSymbol.h>
+ #include <libkern/c++/OSCollectionIterator.h>
+ #include <kern/thread_call.h>
++#include <kern/sched_prim.h>
+ #include <kern/thread.h>
+ #include <kern/clock.h>
+ #include <pexpert/pexpert.h>
+@@ -341,6 +342,7 @@
+ }
+ 
+ extern "C" uint32_t hakios_panel_hz(void);              /* bsd/dev/board/backlight.c: 60, or 90 after a timing switch */
++extern "C" uint32_t hakios_surface_drawn; /* BoardGPU.cpp: rung when a surface is named by a submission */
+ 
+ static inline uint32_t
+ refreshHz(void)
+@@ -2617,11 +2619,20 @@
+ 		for (slot = 0; slot < SHOWN_SLOTS && fShown[slot].sid != s->sid; slot++) {
+ 		}
+ 		if (slot < SHOWN_SLOTS && fShown[slot].drawn == s->drawn && s->drawn != 0) {
+-			uint64_t waitedUs = 0;
+-
+-			while (s->drawn == fShown[slot].drawn && waitedUs < SWAP_NEW_MS * 1000) {
+-				delay_for_interval(200, NSEC_PER_USEC);
+-				waitedUs += 200;
++			uint64_t began = mach_absolute_time(), waitedUs;
++
++			for (;;) {
++				waitedUs = micros(mach_absolute_time() - began);
++				if (s->drawn != fShown[slot].drawn || waitedUs >= SWAP_NEW_MS * 1000) {
++					break;
++				}
++				/* (rung by BoardGPU on a submission that names it: was a look every 200 us) */
++				assert_wait_timeout((event_t)&hakios_surface_drawn, THREAD_UNINT, 1, NSEC_PER_MSEC);
++				if (s->drawn != fShown[slot].drawn) {
++					clear_wait(current_thread(), THREAD_AWAKENED);
++				} else {
++					thread_block(THREAD_CONTINUE_NULL);
++				}
+ 			}
+ 			fStatStale++;
+ 			if (s->drawn == fShown[slot].drawn) {
