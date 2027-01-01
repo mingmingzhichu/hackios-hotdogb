@@ -1,8 +1,8 @@
 diff --git a/graphics/arcturus/Makefile b/graphics/arcturus/Makefile
-index 70e4762..b785b62 100644
+index 70e4762..b3f346d 100644
 --- a/graphics/arcturus/Makefile
 +++ b/graphics/arcturus/Makefile
-@@ -38,8 +38,23 @@ XNUDEPS   ?= $(abspath $(HAKIOS))/xnu-deps
+@@ -38,8 +38,27 @@ XNUDEPS   ?= $(abspath $(HAKIOS))/xnu-deps
  IOS_ARCH  ?= arm64
  -include tools/kernels.mk
  -include tools/compiler.mk
@@ -15,8 +15,12 @@ index 70e4762..b785b62 100644
 +# (not the headers the compiler does not use: command.hpp, gpu.hpp, pm4.hpp, fake_gpu.hpp and metallib.hpp are the
 +# command buffers', the device's and the library reader's, and an edit of a pass's bookkeeping in command.hpp emptied
 +# the window server's cache as a compiler change would: 361 stages compiled again on the next boot)
-+CACHE_HEADERS := $(filter-out %/command.hpp %/gpu.hpp %/pm4.hpp %/fake_gpu.hpp %/metallib.hpp,$(wildcard include/arcturus-engine/*.hpp))
-+CACHE_SOURCES := src/compiler.cpp $(CACHE_HEADERS) tools/mk-mesa.sh tools/compiler.mk $(wildcard tools/mesa/*.patch) $(shell find tools/mesa/air -type f 2>/dev/null | sort)
++# (every list is sorted in the C locale: the macOS runner and the Linux one sort differently otherwise, and the two
++# jobs of one commit would take different keys for the same sources)
++CACHE_HEADERS := $(shell LC_ALL=C find include/arcturus-engine -type f -name '*.hpp' 2>/dev/null | grep -v -e '/command\.hpp$$' -e '/gpu\.hpp$$' -e '/pm4\.hpp$$' -e '/fake_gpu\.hpp$$' -e '/metallib\.hpp$$' | LC_ALL=C sort)
++CACHE_PATCHES := $(shell LC_ALL=C find tools/mesa -type f -name '*.patch' 2>/dev/null | LC_ALL=C sort)
++CACHE_AIR := $(shell LC_ALL=C find tools/mesa/air -type f 2>/dev/null | LC_ALL=C sort)
++CACHE_SOURCES := src/compiler.cpp $(CACHE_HEADERS) tools/mk-mesa.sh tools/compiler.mk $(CACHE_PATCHES) $(CACHE_AIR)
 +CACHE_BUILD := $(shell cat $(CACHE_SOURCES) 2>/dev/null | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-24)
  ifneq ($(strip $(MESA)),)
  override CXXFLAGS += -DARCTURUS_ENGINE_MESA $(ARCTURUS_ENGINE_MESA_CXXFLAGS)
@@ -26,7 +30,7 @@ index 70e4762..b785b62 100644
  HOSTLIBS  += $(ARCTURUS_ENGINE_MESA_LIBS)
  HOSTOUT   = out/host-mesa$(if $(SAN),-$(SAN))
  endif
-@@ -112,9 +127,8 @@ IOS_LIBS     += $(ARCTURUS_ENGINE_IOS_MESA_LIBS)
+@@ -112,9 +131,8 @@ IOS_LIBS     += $(ARCTURUS_ENGINE_IOS_MESA_LIBS)
  # (not the headers the compiler does not use: command.hpp, gpu.hpp, pm4.hpp, fake_gpu.hpp and metallib.hpp are the
  # command buffers', the device's and the library reader's, and an edit of a pass's bookkeeping in command.hpp emptied
  # the window server's cache as a compiler change would: 361 stages compiled again on the next boot)
