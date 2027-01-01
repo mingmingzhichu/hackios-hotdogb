@@ -34,13 +34,17 @@
  		}
  	}
  }
-@@ -3097,12 +3110,27 @@
+@@ -3097,12 +3110,31 @@
  	struct smp2p words, last;
  	struct glink_packet *packet;
  	bool gave_up = false;
 +	uint32_t seen;
  
  	link_thread_is = current_thread();
++	thread_set_thread_name(link_thread_is, "adsp-link");
++	if (thread_soft_bind_pset_type(link_thread_is, 'E') != KERN_SUCCESS) {
++		printf("adsp: link: stays on any core\n");
++	}
  	bzero(&last, sizeof(last));
  	dsp_words(&last);
 +	seen = link_rings;
@@ -65,7 +69,15 @@
  			last = words;
 --- a/drivers/board/fastrpc.c
 +++ b/drivers/board/fastrpc.c
-@@ -388,6 +388,7 @@
+@@ -33,6 +33,7 @@
+ #include <kern/clock.h>
+ #include <kern/kalloc.h>
+ #include <kern/locks.h>
++#include <kern/sched_prim.h>
+ #include <kern/thread.h>
+ #include <libkern/libkern.h>
+ #include <mach/vm_param.h>
+@@ -388,6 +389,7 @@
  		frpc.answers++;
  		__asm__ volatile ("dmb ish");
  		frpc.answered = true;
@@ -73,7 +85,7 @@
  	} else if (frpc.strays++ < 8) {
  		tell("fastrpc: an answer for context %#llx (value %d) while %#llx is outstanding\n", context, value, frpc.context);
  	}
-@@ -456,7 +457,13 @@
+@@ -456,7 +458,13 @@
  		if (!frpc.wanted || !hakios_adsp_fastrpc_open()) {
  			return ECANCELED;
  		}
