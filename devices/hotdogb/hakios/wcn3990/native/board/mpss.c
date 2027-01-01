@@ -1785,12 +1785,13 @@ step_our_item(void)
 	 * A second entry, "ipa" (dt: qcom,smp2p-ipa-1-out of qcom,smp2p-modem): the IPA driver's answer to
 	 * whether the IPA clock is on, as Linux's ipa_smp2p.c gives it (bit 0 answer valid, bit 1 clock
 	 * on). Told so, the modem keeps away from the IPA (there is no IPA driver here). Off unless
-	 * modem_ipa=1 (valid, off) or 3 (on); with the entry the run of 23 October hung.
+	 * modem_ipa=1 (valid, off) or 3 (on); with the entry the run of 23 October hung. A boot argument
+	 * again on hotdogb: the modem's IPA driver asserts when nothing answers.
 	 */
 	{
-		uint32_t ipa = 3;
+		uint32_t ipa = 0;
 
-		ipa = 0;
+		PE_parse_boot_argn("modem_ipa", &ipa, sizeof(ipa));
 		if (ipa != 0) {
 			bzero(name, sizeof(name));
 			strlcpy((char *)name, "ipa", sizeof(name));
