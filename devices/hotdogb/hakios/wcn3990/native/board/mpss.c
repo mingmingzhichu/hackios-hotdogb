@@ -3185,15 +3185,43 @@ rmtfs_load(void)
 static bool
 rmtfs_buffer_make(void)
 {
+	kern_return_t kr = KERN_SUCCESS;
+
 	if (rmtfs_window != NULL) {
 		return true;
 	}
 	rmtfs_buffer_size = RMTFS_NABU_SIZE;
-	/* One kernel page on each side stays HLOS-only, including on 16 KiB XNU. */
-	if (kmem_alloc_contig(kernel_map, &rmtfs_nabu_allocation, rmtfs_buffer_size + 2 * PAGE_SIZE,
-	    PAGE_MASK, UINT32_MAX >> PAGE_SHIFT, 0, KMA_KOBJECT | KMA_ZERO | KMA_DATA,
-	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		return false;
+	/*
+	 * One kernel page on each side stays HLOS-only, including on 16 KiB XNU. The contiguous
+	 * allocation can come up short while the system is still busy booting (hotdogb: 3 MiB
+	 * below 4 GiB, the range the modem's 32-bit addresses reach): wait a little and ask again.
+	 */
+	for (unsigned attempt = 0; attempt < 40; attempt++) {
+		if (attempt != 0) {
+			sleep_ms(50);
+		}
+		kr = kmem_alloc_contig(kernel_map, &rmtfs_nabu_allocation, rmtfs_buffer_size + 2 * PAGE_SIZE,
+		    PAGE_MASK, UINT32_MAX >> PAGE_SHIFT, 0, KMA_KOBJECT | KMA_ZERO | KMA_DATA,
+		    VM_KERN_MEMORY_IOKIT);
+		if (kr == KERN_SUCCESS) {
+			break;
+		}
+	}
+	if (kr != KERN_SUCCESS) {
+		printf("rmtfs: %u bytes below 4 GiB could not be had (kmem_alloc_contig %d, 40 tries); asking without the limits\n",
+		    rmtfs_buffer_size, kr);
+		kr = kmem_alloc_contig(kernel_map, &rmtfs_nabu_allocation, rmtfs_buffer_size + 2 * PAGE_SIZE,
+		    PAGE_MASK, 0, 0, KMA_KOBJECT | KMA_ZERO, VM_KERN_MEMORY_IOKIT);
+		if (kr != KERN_SUCCESS) {
+			printf("rmtfs: kmem_alloc_contig without limits failed too: %d\n", kr);
+			return false;
+		}
+		if (kvtophys(rmtfs_nabu_allocation + PAGE_SIZE) + rmtfs_buffer_size > 0x100000000ull) {
+			printf("rmtfs: the buffer at %#llx is above 4 GiB, out of the modem's reach\n",
+			    (unsigned long long)kvtophys(rmtfs_nabu_allocation + PAGE_SIZE));
+			kmem_free(kernel_map, rmtfs_nabu_allocation, rmtfs_buffer_size + 2 * PAGE_SIZE);
+			return false;
+		}
 	}
 	vm_offset_t start = rmtfs_nabu_allocation + PAGE_SIZE;
 
