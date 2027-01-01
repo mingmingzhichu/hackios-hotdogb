@@ -1,0 +1,13 @@
+--- a/drivers/board/adsp.c
++++ b/drivers/board/adsp.c
+@@ -3113,6 +3113,10 @@
+ 	uint32_t seen;
+ 
+ 	link_thread_is = current_thread();
++	thread_set_thread_name(link_thread_is, "adsp-link");
++	if (thread_soft_bind_pset_type(link_thread_is, 'E') != KERN_SUCCESS) {
++		printf("adsp: link: stays on any core\n");
++	}
+ 	bzero(&last, sizeof(last));
+ 	dsp_words(&last);
+ 	seen = link_rings;

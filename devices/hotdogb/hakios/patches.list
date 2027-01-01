@@ -148,3 +148,9 @@ adsp-link-rings.patch
 # ones only after a wait (coral_homes=0: as before). Coral measured Settings on a small core in 35%
 # of its frames instead of 45%.
 osfmk-sched-homes.patch
+# The ADSP link thread is a kernel thread that wakes on the DSP's rings: it is at home on the small
+# cores (thread_soft_bind_pset_type 'E'), leaving the big ones to the interface (coral_quiet.h).
+adsp-link-small-core.patch
+# GPU spare buffers: the sizes start at 128 KiB and sixteen buckets are kept (was 1 MiB, six), two
+# each within 48 MiB, so a blur's and a new layer's small textures are served hot too (coral 0066).
+gpu-spare-small.patch
