@@ -1,0 +1,41 @@
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -3348,18 +3348,25 @@
+ 
+ /*
+  * One refresh: tell the client, which gets three 64-bit numbers as six 32-bit halves --
+- * the time of this refresh, the same again (the time it was presented), and a counter.
++ * the time of this refresh, the same again (the time it was presented), and the time from one refresh to the next.
++ * QuartzCore (24B156, IOMFBServer::vsync_callback) adds the third to the second for the next refresh and gives it on as
++ * the period. A counter here put every deadline in the past. (coral 0062; ios-flame found the same with a zero.)
+  */
+ void
+ IOMobileFramebufferUserClient::vsync(void)
+ {
+ 	OSAsyncReference64 ref;
+ 	io_user_reference_t args[6];
+-	uint64_t now;
++	uint64_t now, period;
+ 	bool send = false;
+ 
+ 	IOLockLock(fLock);
+ 	now = fVSyncTime;
++	if (gPanel.ok) {
++		period = gPanel.period;
++	} else {
++		nanoseconds_to_absolutetime(NSEC_PER_SEC / refreshHz(), &period);
++	}
+ 	unsigned live = 0;
+ 	for (unsigned i = 0; i < sizeof(kFBVSyncTypes) / sizeof(kFBVSyncTypes[0]); i++) {
+ 		if (!fClosed && fCallbacks[kFBVSyncTypes[i]] != 0 && fPorts[kFBVSyncTypes[i]] != NULL) {
+@@ -3374,8 +3381,8 @@
+ 		args[1] = now >> 32;
+ 		args[2] = (uint32_t) now;
+ 		args[3] = now >> 32;
+-		args[4] = (uint32_t) fVSyncCount;
+-		args[5] = fVSyncCount >> 32;
++		args[4] = (uint32_t) period;
++		args[5] = period >> 32;
+ 		send = true;
+ 		armVSync();
+ 		/*
