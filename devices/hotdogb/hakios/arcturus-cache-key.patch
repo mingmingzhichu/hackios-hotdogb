@@ -1,0 +1,40 @@
+diff --git a/graphics/arcturus/Makefile b/graphics/arcturus/Makefile
+index 70e4762..b785b62 100644
+--- a/graphics/arcturus/Makefile
++++ b/graphics/arcturus/Makefile
+@@ -38,8 +38,23 @@ XNUDEPS   ?= $(abspath $(HAKIOS))/xnu-deps
+ IOS_ARCH  ?= arm64
+ -include tools/kernels.mk
+ -include tools/compiler.mk
++# the compiled-stage cache's key (src/compiler.cpp: kCacheBuild): what the compiler is made of -- its source, the
++# driver's headers and the Mesa front end with the patches that build it -- hashed from those sources, not from the
++# archives built from them: the archives differ in bytes from one CI run to the next, so hashing them gave every
++# build a new key, and the cache kept across boots (var_store) and the seed of compiled stages in the image were
++# thrown away after every rebuild that changed nothing of the compiler. The host and the phone take the same key, so
++# a stage the host compiles into a seed is one the phone finds.
++# (not the headers the compiler does not use: command.hpp, gpu.hpp, pm4.hpp, fake_gpu.hpp and metallib.hpp are the
++# command buffers', the device's and the library reader's, and an edit of a pass's bookkeeping in command.hpp emptied
++# the window server's cache as a compiler change would: 361 stages compiled again on the next boot)
++CACHE_HEADERS := $(filter-out %/command.hpp %/gpu.hpp %/pm4.hpp %/fake_gpu.hpp %/metallib.hpp,$(wildcard include/arcturus-engine/*.hpp))
++CACHE_SOURCES := src/compiler.cpp $(CACHE_HEADERS) tools/mk-mesa.sh tools/compiler.mk $(wildcard tools/mesa/*.patch) $(shell find tools/mesa/air -type f 2>/dev/null | sort)
++CACHE_BUILD := $(shell cat $(CACHE_SOURCES) 2>/dev/null | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-24)
+ ifneq ($(strip $(MESA)),)
+ override CXXFLAGS += -DARCTURUS_ENGINE_MESA $(ARCTURUS_ENGINE_MESA_CXXFLAGS)
++ifneq ($(strip $(CACHE_BUILD)),)
++override CXXFLAGS += -DARCTURUS_ENGINE_CACHE_BUILD='"$(CACHE_BUILD)"'
++endif
+ HOSTLIBS  += $(ARCTURUS_ENGINE_MESA_LIBS)
+ HOSTOUT   = out/host-mesa$(if $(SAN),-$(SAN))
+ endif
+@@ -112,9 +127,8 @@ IOS_LIBS     += $(ARCTURUS_ENGINE_IOS_MESA_LIBS)
+ # (not the headers the compiler does not use: command.hpp, gpu.hpp, pm4.hpp, fake_gpu.hpp and metallib.hpp are the
+ # command buffers', the device's and the library reader's, and an edit of a pass's bookkeeping in command.hpp emptied
+ # the window server's cache as a compiler change would: 361 stages compiled again on the next boot)
+-IOS_CACHE_HEADERS := $(filter-out %/command.hpp %/gpu.hpp %/pm4.hpp %/fake_gpu.hpp %/metallib.hpp,$(wildcard include/arcturus-engine/*.hpp))
+-IOS_CACHE_BUILD := $(shell cat src/compiler.cpp $(IOS_CACHE_HEADERS) $(wildcard $(filter %.a,$(ARCTURUS_ENGINE_IOS_MESA_LIBS))) 2>/dev/null \
+-	| (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-24)
++IOS_CACHE_HEADERS := $(CACHE_HEADERS)
++IOS_CACHE_BUILD := $(CACHE_BUILD)
+ ifneq ($(strip $(IOS_CACHE_BUILD)),)
+ IOS_CXXFLAGS += -DARCTURUS_ENGINE_CACHE_BUILD='"$(IOS_CACHE_BUILD)"'
+ endif

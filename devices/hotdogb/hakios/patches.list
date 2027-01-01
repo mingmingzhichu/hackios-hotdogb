@@ -171,3 +171,10 @@ sound-waits-on-events.patch
 # advertise SAE (the native station is WPA2-PSK), and drivers.c starts hakios_mpss_init() for WCN3990 while
 # leaving the old wifi.c path unstarted on this board.
 wcn3990-native.patch
+
+# Arcturus Engine: the compiled-stage cache key is a hash of the compiler's sources (compiler.cpp, the driver's
+# headers, the Mesa front end and its patches and build script), not of the built Mesa archives. The archives differ
+# in bytes from one CI build to the next, so every rebuild gave a new key and the seed of compiled stages in the
+# image (and var_store's cache) was thrown away with it. The host sweep build takes the same key, so a seed compiled
+# in CI's metal-seed job is found by the phone's engine of the same sources.
+arcturus-cache-key.patch
