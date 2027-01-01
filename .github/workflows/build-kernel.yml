@@ -384,7 +384,7 @@ jobs:
 
   # The compiled-stage cache seed (graphics/arcturus: kCacheBuild, stageCacheName): the same compiler built for the
   # host compiles the static default variants of the system's Metal libraries (devices/hotdogb/hakios/seed/
-  # seed-input.tar.gz), with the same cache key the phone's ArcturusEngine gets from the sources, and the resulting
+  # seed-input.tar.xz), with the same cache key the phone's ArcturusEngine gets from the sources, and the resulting
   # stages go into the small image's /hakios/share/arcturus-engine-cache. The phone takes a stage only when its name
   # is one this build of the compiler computes, so a seed compiled here is taken by the engine of this same commit.
   # Ubuntu: the macOS runner's minutes are 10x and it has no Linux Mesa host build set up.
@@ -425,7 +425,7 @@ jobs:
       - name: Install host Mesa build tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q ninja-build meson bison flex python3-venv python3-pip libdrm-dev zlib1g-dev libzstd-dev
+          sudo apt-get install -y -q ninja-build meson bison flex python3-venv python3-pip libdrm-dev zlib1g-dev libzstd-dev xz-utils
           meson --version; ninja --version
 
       - name: Build host Mesa and sweep, compile the seed
@@ -434,7 +434,7 @@ jobs:
           bash tools/mk-mesa-host.sh
           make sweep MESA=1 -j"$(nproc)"
           mkdir -p "$RUNNER_TEMP/seed-input" "$RUNNER_TEMP/seed-out"
-          tar xzf "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/seed/seed-input.tar.gz" -C "$RUNNER_TEMP/seed-input"
+          tar xJf "$GITHUB_WORKSPACE/port/devices/hotdogb/hakios/seed/seed-input.tar.xz" -C "$RUNNER_TEMP/seed-input"
           python3 "$GITHUB_WORKSPACE/port/tools/metal-precompile.py" \
             --sweep out/host-mesa/sweep --input "$RUNNER_TEMP/seed-input" --output "$RUNNER_TEMP/seed-out" \
             --jobs "$(nproc)" --log "$RUNNER_TEMP/metal-precompile.log"
