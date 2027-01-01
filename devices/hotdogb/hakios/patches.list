@@ -163,3 +163,11 @@ display-vsync-period.patch
 # for sound to start the amplifiers; both wait on the event now, rung by the done event and by
 # darwin_sink when sound comes (coral 0087, wait-for-the-ring, the sound part).
 sound-waits-on-events.patch
+# Native WCN3990 stack (MPSS + WLFW + SNOC + WMI/HTT + station, from the Nabu port): board/mpss.c is replaced
+# after the patches above by wcn3990/native/board/mpss.c, which includes its wcn3990_*.h headers (copied by
+# tools/apply-device-patches.sh too: wcn3990/native/board/, wcn3990/native/include/). This patch carries the
+# small interface changes the native stack needs: apcs in the board's ipc { }, STA security/akm/pmk,
+# net poll_fast_us and a third net unit (en2 for AP), boards.py apcs key; the Apple80211 caps no longer
+# advertise SAE (the native station is WPA2-PSK), and drivers.c starts hakios_mpss_init() for WCN3990 while
+# leaving the old wifi.c path unstarted on this board.
+wcn3990-native.patch

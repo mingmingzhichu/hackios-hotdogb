@@ -50,4 +50,11 @@ while IFS= read -r patch; do
 	printf 'applied [%2d/%d] %s\n' "$n" "$total" "$patch"
 done < <(entries)
 
+# The native WCN3990 stack (MPSS + WLFW + SNOC + station) replaces the old WiFi path in board/mpss.c
+# and brings its own wcn3990_*.h headers. Copied after the patches: it supersedes the mpss.c the
+# patch list above patched, and its headers satisfy this device's new WIFI_WCN3990 build.
+mkdir -p "$tree/drivers/board" "$tree/include/board"
+cp -a "$hakios/wcn3990/native/board/." "$tree/drivers/board/"
+cp -a "$hakios/wcn3990/native/include/." "$tree/include/board/"
+
 echo "ALL $total hotdogb patches applied to hakios @ $head_rev"

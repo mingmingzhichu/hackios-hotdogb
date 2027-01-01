@@ -1,0 +1,139 @@
+--- a/drivers/board/board.h
++++ b/drivers/board/board.h
+@@ -230,6 +230,7 @@
+ 	/* the way to the SoC's other processors (soc: ipc { }) */
+ 	struct {
+ 		uint32_t aoss;                  /* the always-on processor's mailbox (QMP) */
++		uint32_t apcs;                  /* SM8150: the APCS mailbox block (glink/smp2p doorbells) */
+ 		uint32_t ipcc;                  /* the block the processors ring each other through */
+ 		uint32_t smem, smem_size;       /* the memory they share, as the boot loader laid it out */
+ 		uint32_t smem_lock;             /* the hardware lock that guards its allocations */
+--- a/include/board/sta.h
++++ b/include/board/sta.h
+@@ -42,7 +42,7 @@
+ 	uint16_t dwell_ms;                      /* on each channel; 0: the radio's own */
+ };
+ 
+-enum { HAKIOS_STA_OPEN, HAKIOS_STA_WPA2_PSK, HAKIOS_STA_WPA3_SAE };
++enum { HAKIOS_STA_OPEN, HAKIOS_STA_WPA2_PSK, HAKIOS_STA_WPA3_SAE, HAKIOS_STA_WPA2_8021X };
+ 
+ struct hakios_sta_join {
+ 	uint8_t ssid[32], ssid_length;
+@@ -57,6 +57,8 @@
+ struct hakios_sta_state {
+ 	enum hakios_sta_phase phase;
+ 	struct hakios_sta_bss bss;             /* the network joined or being joined */
++	int security;                           /* how the network was joined (HAKIOS_STA_*) */
++	uint8_t akm;                            /* the RSN AKM suite number of an 802.1X link, 0 otherwise */
+ 	int last_error;                         /* why the last join failed or the network was lost (an errno); 0: it was not */
+ 	/* how the network joined is heard and spoken to now, as the radio last said (quality()); 0: not known */
+ 	int16_t noise;                          /* dBm: the noise floor the radio measures its signal against */
+@@ -93,6 +95,7 @@
+ 	/* while a network is joined, every few seconds: how it is heard now, asked of the radio (it may sleep); true: the
+ 	 * signal or the rate changed since it was last asked. NULL: the radio cannot tell. */
+ 	bool (*quality)(void);
++	int (*pmk)(const uint8_t pmk[32]);      /* 802.1X: the PMK once EAP is over; 0, or an errno */
+ 	uint8_t address[6];
+ };
+ 
+--- a/include/board/net.h
++++ b/include/board/net.h
+@@ -25,7 +25,7 @@
+ #include <sys/kpi_mbuf.h>
+ 
+ #define HAKIOS_NET_FRAME_MAX   1514
+-#define HAKIOS_NET_UNITS       2       /* en0: the radio (or virtio); en1: the modem's packets (hakios_cell.c) */
++#define HAKIOS_NET_UNITS       3       /* en0: the radio (or virtio); en1: the modem's packets (hakios_cell.c); en2: the AP */
+ 
+ struct hakios_net_link {
+ 	const char *    name;           /* for the log */
+@@ -47,6 +47,7 @@
+ 	 * leaves it NULL.
+ 	 */
+ 	unsigned        (*poll)(void);
++	unsigned        poll_fast_us;   /* if set, use this delay (us) while briefly idle */
+ };
+ 
+ /* Make en<unit> on top of that link (the structure must stay). One link per unit, once: false if there is one already. */
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -109,7 +109,7 @@
+                **{key: ([int], True) for key in CAMCC_LISTS + tuple(CAMCC_PLLS)}},
+     'lpass': {'tx_macro': (int, True), 'va_macro': (int, True), 'tx_swr': (int, True), 'tx_swr_hctl': (int, True),
+               'lpi': (int, True), 'lpi_slew': (int, True), 'swr_tx_pins': ([int], True), 'swr_tx_slew': ([int], True)},
+-    'ipc': {'aoss': (int, True), 'ipcc': (int, True), 'smem': (int, True), 'smem_size': (int, True),
++    'ipc': {'aoss': (int, True), 'ipcc': (int, True), 'apcs': (int, False), 'smem': (int, True), 'smem_size': (int, True),
+             'smem_lock': (int, True)},
+     'rpmh': {'cmd_db': (int, True), 'cmd_db_size': (int, True), 'rsc': (int, True), 'tcs_offset': (int, True)},
+     'scmi_perf': {'shmem': (int, True), 'mailbox': (int, True), 'doorbell': (int, True)},
+@@ -1107,7 +1107,7 @@
+             out.append(f'\t\t.smmu = {{ .apps = {soc["smmu"]["apps"]:#010x}{streams} }},')
+         ipc = soc.get('ipc')
+         if ipc:
+-            out.append(f'\t\t.ipc = {{ .aoss = {ipc["aoss"]:#010x}, .ipcc = {ipc["ipcc"]:#010x}, .smem = {ipc["smem"]:#010x}, '
++            out.append(f'\t\t.ipc = {{ .aoss = {ipc["aoss"]:#010x}, .apcs = {ipc.get("apcs", 0):#010x}, .ipcc = {ipc["ipcc"]:#010x}, .smem = {ipc["smem"]:#010x}, '
+                        f'.smem_size = {ipc["smem_size"]:#x}, .smem_lock = {ipc["smem_lock"]:#010x} }},')
+         rpmh = soc.get('rpmh')
+         if rpmh:
+--- a/drivers/board/drivers.c
++++ b/drivers/board/drivers.c
+@@ -127,14 +127,14 @@
+ 	}
+ 
+ 	/* what talks to the other processors */
+-	if (CONFIG_WIFI_WCN6750 || CONFIG_WIFI_WCN3990) {
+-		hakios_wifi_init();  /* boot-arg wifi=1 */
++	if (CONFIG_WIFI_WCN6750 && !hakios_board_has(HAKIOS_HAS_WIFI_WCN3990)) {
++		hakios_wifi_init();  /* boot-arg wifi=1 (WCN6750 on the SoC's own bus) */
++	}
++	if (CONFIG_WIFI_WCN3990 || CONFIG_MODEM_SM7325) {
++		hakios_mpss_init();  /* WCN3990 over MPSS (the native stack); boot-arg wifi=1 */
+ 	}
+ 	if (CONFIG_AUDIO_DSP) {
+ 		hakios_adsp_init();  /* boot-arg adsp=1: the audio DSP; sound, the microphones and the battery's details follow it */
+-	}
+-	if (CONFIG_MODEM_SM7325) {
+-		hakios_mpss_init();  /* boot-arg modem=1: the modem started and linked (board feature "modem-sm7325") */
+ 	}
+ 
+ 	/* sound, and the parts that are looked at or switched by hand */
+--- a/drivers/board/apple80211.c
++++ b/drivers/board/apple80211.c
+@@ -418,7 +418,7 @@
+ 	case 44: {                              /* the driver's and the hardware's name: the text alone, in 256 bytes */
+ 		char name[256] = { 0 };
+ 
+-		strlcpy(name, hakios_board_has(HAKIOS_HAS_WIFI_WCN3990) ? "hakios: ath10k for the WCN3990" :
++		strlcpy(name, hakios_board_has(HAKIOS_HAS_WIFI_WCN3990) ? "hakios: native WCN3990 (MPSS)" :
+ 		    "hakios: ath11k for the WCN6750", sizeof(name));
+ 		return give(request, name, sizeof(name));
+ 	}
+@@ -436,11 +436,6 @@
+ 
+ 		for (unsigned i = 0; i < sizeof(has); i++) {
+ 			bits[has[i] / 8] |= (uint8_t)(1u << (has[i] % 8));
+-		}
+-		if (hakios_board_has(HAKIOS_HAS_WIFI_WCN3990)) {
+-			/* protected management frames (52) and WPA3 Personal / SAE (75): what IO80211 checks to build a SAE join */
+-			bits[6] |= 1;
+-			bits[9] |= 8;
+ 		}
+ 		return give(request, bits, sizeof(bits));
+ 	}
+@@ -811,15 +806,10 @@
+ 	if (key_length == 0) {
+ 		what->security = HAKIOS_STA_OPEN;
+ 	} else if (key_cipher == CIPHER_PASSPHRASE && key_length >= 8 && key_length <= 63) {
+-		what->security = (auth_upper & AUTH_WPA3_SAE) && hakios_board_has(HAKIOS_HAS_WIFI_WCN3990) ?
+-		    HAKIOS_STA_WPA3_SAE : HAKIOS_STA_WPA2_PSK;
++		what->security = HAKIOS_STA_WPA2_PSK;
+ 		what->passphrase_length = (uint8_t)key_length;
+ 		memcpy(what->passphrase, key, key_length);
+ 	} else if (key_cipher == CIPHER_PMK && key_length == sizeof(what->pmk)) {
+-		if ((auth_upper & AUTH_WPA3_SAE) && hakios_board_has(HAKIOS_HAS_WIFI_WCN3990)) {
+-			error = EINVAL;
+-			goto out;
+-		}
+ 		what->security = HAKIOS_STA_WPA2_PSK;
+ 		memcpy(what->pmk, key, sizeof(what->pmk));
+ 	} else {

@@ -49,6 +49,7 @@
 	// The way to the SoC's other processors (qcom,smem / qcom,aoss-qmp / IPCC), for Wi-Fi's MPSS.
 	ipc {
 		aoss = <0x0c300000>;            // power-management@c300000 (qcom,sm8150-aoss-qmp)
+		apcs = <0x17c0000c>;            // mailbox@17c00000 + 0xc: SM8150 APCS doorbell register (glink/smp2p)
 		ipcc = <0x00408000>;            // SM8150's IPCC (not used by the MPSS path, which rings APCS)
 		smem = <0x86000000>;            // reserved-memory memory@86000000 (qcom,smem memory-region), 2 MB
 		smem-size = <0x00200000>;
