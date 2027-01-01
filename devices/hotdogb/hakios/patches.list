@@ -141,13 +141,6 @@ surface-drawn-wakeup.patch
 # (coral 0087, wait-for-the-ring). fastrpc calls wait for hakios_fastrpc_input()'s wakeup instead
 # of 1 ms sleeps (500 ms fallback).
 adsp-link-rings.patch
-# Scheduler: threads are at home on the cores that suit them (coral 0090, homes-for-threads): utility
-# and background work's preferred pset is the small cores, what someone waits for stays on the big
-# ones unless the wait would cost more than a small core (weights in us: P->E IN 2000, DF 500, other
-# 64; E->P UT 4000, BG never); and an idle small core no longer takes at once what may leave the big
-# ones only after a wait (coral_homes=0: as before). Coral measured Settings on a small core in 35%
-# of its frames instead of 45%.
-osfmk-sched-homes.patch
 # The ADSP link thread is a kernel thread that wakes on the DSP's rings: it is at home on the small
 # cores (thread_soft_bind_pset_type 'E'), leaving the big ones to the interface (coral_quiet.h).
 adsp-link-small-core.patch
