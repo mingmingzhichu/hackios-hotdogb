@@ -122,5 +122,7 @@ display-low-memory.patch
 display-vsync-timer.patch
 # System cache: the CPU slice (LLCC_CPUSS) was listed at 768 KiB where Linux's llcc-sm8150 and the
 # Pixel 4 XL port give it the slice's full 3072 KiB -- a 4 MiB line at 53 ns against 125 ns, +6-7%
-# of Settings over fourteen on-off turns there. Run it with llcc=2.
+# of Settings over fourteen on-off turns there. And llcc_setup's SoC guard took the OSM block for
+# an SM8250 and refused this SM8150 (the very chip the slice table was written for); the SM8150's
+# OSM address is let in now. Run it with llcc=2.
 llcc-cpu-cache.patch
