@@ -1,6 +1,6 @@
 --- a/drivers/board/adsp.c
 +++ b/drivers/board/adsp.c
-@@ -3113,6 +3113,10 @@
+@@ -3115,6 +3115,10 @@
  	uint32_t seen;
  
  	link_thread_is = current_thread();

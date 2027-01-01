@@ -1,9 +1,19 @@
 --- a/drivers/board/adsp.c
 +++ b/drivers/board/adsp.c
-@@ -475,6 +475,15 @@
+@@ -80,6 +80,7 @@
+ #include <kern/clock.h>
+ #include <kern/kalloc.h>
+ #include <kern/locks.h>
++#include <kern/sched_prim.h>
+ #include <kern/thread.h>
+ #include <libkern/libkern.h>
+ #include <os/atomic_private.h>
+@@ -475,6 +476,17 @@
  static bool doorbell_irq_attached;
  static uint32_t doorbell_irq_glink, doorbell_irq_smp2p;     /* rings taken in interrupt context, not counted yet */
  
++static thread_t link_thread_is;   /* the link thread; glink_pump tells whether it is the caller */
++
 +/* rung when the DSP wrote (its two doorbell interrupts) or another thread took a packet out of its queue */
 +static volatile uint32_t link_rings;
 +static void
@@ -16,7 +26,7 @@
  static void
  doorbell_interrupt(__unused void *context, uint32_t intid)
  {
-@@ -483,6 +492,7 @@
+@@ -483,6 +495,7 @@
  	} else {
  		os_atomic_inc(&doorbell_irq_smp2p, relaxed);
  	}
@@ -24,17 +34,25 @@
  }
  
  static bool
-@@ -2192,6 +2202,9 @@
- 					}
+@@ -2193,6 +2206,9 @@
  				}
  			}
-+		}
+ 		}
 +		if (current_thread() != link_thread_is) {
 +			link_ring();		/* (it is the link thread that hands it on) */
- 		}
++		}
  	}
  }
-@@ -3097,12 +3110,27 @@
+ 
+@@ -2291,7 +2307,6 @@
+ static uint32_t qrtr_peer, qrtr_in, qrtr_out, qrtr_hellos, qrtr_lookups;
+ static uint32_t qrtr_hello_answered;    /* the opening of "IPCRTR" (its count) whose hello has been answered; 0: none */
+ static uint32_t qrtr_next_port = QRTR_FIRST_PORT;
+-static thread_t link_thread_is;
+ 
+ static int
+ qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to_port, const void *data, uint32_t length)
+@@ -3097,12 +3112,27 @@
  	struct smp2p words, last;
  	struct glink_packet *packet;
  	bool gave_up = false;
@@ -63,36 +81,3 @@
  		doorbells();
  		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
  			last = words;
---- a/drivers/board/fastrpc.c
-+++ b/drivers/board/fastrpc.c
-@@ -33,6 +33,7 @@
- #include <kern/clock.h>
- #include <kern/kalloc.h>
- #include <kern/locks.h>
-+#include <kern/sched_prim.h>
- #include <kern/thread.h>
- #include <libkern/libkern.h>
- #include <mach/vm_param.h>
-@@ -388,6 +389,7 @@
- 		frpc.answers++;
- 		__asm__ volatile ("dmb ish");
- 		frpc.answered = true;
-+		thread_wakeup((event_t)&frpc.answered);
- 	} else if (frpc.strays++ < 8) {
- 		tell("fastrpc: an answer for context %#llx (value %d) while %#llx is outstanding\n", context, value, frpc.context);
- 	}
-@@ -456,7 +458,13 @@
- 		if (!frpc.wanted || !hakios_adsp_fastrpc_open()) {
- 			return ECANCELED;
- 		}
--		sleep_ms(1);
-+		/* (Coral 0087: hakios_fastrpc_input() wakes this; 500 ms is the fallback when one was missed) */
-+		assert_wait_timeout((event_t)&frpc.answered, THREAD_UNINT, 500, NSEC_PER_MSEC);
-+		if (frpc.answered) {
-+			clear_wait(current_thread(), THREAD_AWAKENED);
-+		} else {
-+			thread_block(THREAD_CONTINUE_NULL);
-+		}
- 	}
- 	flush(pool, at);
- 	for (uint32_t i = SCALARS_IN(scalars); i < n; i++) {

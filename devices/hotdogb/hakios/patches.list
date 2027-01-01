@@ -147,3 +147,7 @@ adsp-link-small-core.patch
 # GPU spare buffers: the sizes start at 128 KiB and sixteen buckets are kept (was 1 MiB, six), two
 # each within 48 MiB, so a blur's and a new layer's small textures are served hot too (coral 0066).
 gpu-spare-small.patch
+# apple80211: what the interface waits on -- every request is timed; one that took 50 ms or more is said
+# with its time, and the scan/join/leave/power asks (10/19/20/22) are said with theirs too; how requests
+# are answered is unchanged. (for the wait between tapping a network and the passphrase box)
+apple80211-slow-requests.patch
